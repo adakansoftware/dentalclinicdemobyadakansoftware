@@ -29,7 +29,7 @@ export default async function AppointmentPage({
   const params = await searchParams;
 
   const [svcRows, spRows] = await Promise.all([
-    safeQuery("appointment services", () => prisma.service.findMany({ where: { isActive: true }, orderBy: { order: "asc" } }), []),
+    safeQuery("appointment services", () => prisma.service.findMany({ where: { isActive: true }, orderBy: { order: "asc" } }), [], { retryRead: true, throwOnError: true }),
     safeQuery(
       "appointment specialists",
       () =>
@@ -38,7 +38,8 @@ export default async function AppointmentPage({
           orderBy: { order: "asc" },
           include: { specialistServices: { select: { serviceId: true } } },
         }),
-      []
+      [],
+      { retryRead: true, throwOnError: true }
     ),
   ]);
 

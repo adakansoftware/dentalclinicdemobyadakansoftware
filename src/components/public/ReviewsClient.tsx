@@ -16,6 +16,12 @@ export default function ReviewsClient({ data }: Props) {
   const { lang } = useLang();
   const { reviews, placeName, placeUrl, averageRating, totalReviews, source } = data;
 
+  const internalAverage =
+    reviews.length > 0
+      ? reviews.reduce((sum, review) => sum + (review.ratingStars ?? 0), 0) / reviews.length
+      : null;
+  const displayRating = averageRating ?? internalAverage;
+
   return (
     <>
       <PageHero
@@ -31,15 +37,19 @@ export default function ReviewsClient({ data }: Props) {
             </div>
             <div className="mt-3 flex items-baseline gap-2">
               <span className="text-4xl font-bold tracking-[-0.02em] text-[color:var(--text-primary)]">
-                {averageRating ? averageRating.toFixed(1) : reviews.length}
+                {displayRating ? displayRating.toFixed(1) : "—"}
               </span>
               <span className="text-lg text-[color:var(--text-secondary)]">/ 5</span>
             </div>
             <div className="mt-3">
-              <StarRating stars={averageRating ? Math.round(averageRating) : 5} />
+              <StarRating stars={displayRating ? Math.round(displayRating) : 0} />
             </div>
             <div className="mt-3 text-sm text-[color:var(--text-secondary)]">
-              {averageRating ? (totalReviews ? `${totalReviews} ${lang === "tr" ? "değerlendirme" : "reviews"}` : "") : lang === "tr" ? "yorum" : "reviews"}
+              {displayRating
+                ? totalReviews
+                  ? `${totalReviews} ${lang === "tr" ? "değerlendirme" : "reviews"}`
+                  : `${reviews.length} ${lang === "tr" ? "değerlendirme" : "reviews"}`
+                : ""}
               {source === "google" ? " · Google" : ""}
             </div>
             {placeUrl ? (

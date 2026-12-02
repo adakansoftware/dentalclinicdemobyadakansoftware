@@ -2,6 +2,18 @@
 @tailwind components;
 @tailwind utilities;
 
+@font-face {
+  font-family: "SF Pro Display Credit";
+  src: url("/sf-pro-display-credit.woff") format("woff");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+.footer-design-credit {
+  font-family: "SF Pro Display Credit", var(--font-sans), sans-serif;
+}
+
 :root {
   --background: #f5f8fa;
   --surface: #ffffff;

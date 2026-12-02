@@ -2,6 +2,9 @@ interface SafeQueryOptions {
   timeoutMs?: number;
   shouldLog?: boolean;
   logTimeouts?: boolean;
+  /** Enable only for reads that are safe to execute twice. */
+  retryRead?: boolean;
+  throwOnError?: boolean;
 }
 
 const loggedMessages = new Map<string, number>();
@@ -24,16 +27,30 @@ export async function safeQuery<T>(
   fallback: T,
   options: SafeQueryOptions = {}
 ): Promise<T> {
-  const timeoutMs = options.timeoutMs ?? 2500;
+  const timeoutMs = options.timeoutMs ?? 15000;
   const shouldLog = options.shouldLog ?? true;
-  const logTimeouts = options.logTimeouts ?? false;
+  const logTimeouts = options.logTimeouts ?? true;
   let timeoutId: ReturnType<typeof setTimeout> | undefined;
+  let timedOut = false;
+
+  const execute = async () => {
+    try {
+      return await query();
+    } catch (error) {
+      const code = error && typeof error === "object" && "code" in error ? error.code : undefined;
+      if (options.retryRead && !timedOut && (code === "P1001" || code === "P1002" || code === "P1017")) {
+        return await query();
+      }
+      throw error;
+    }
+  };
 
   try {
     return await Promise.race([
-      query(),
+      execute(),
       new Promise<T>((_, reject) => {
         timeoutId = setTimeout(() => {
+          timedOut = true;
           reject(new Error(`Timed out after ${timeoutMs}ms`));
         }, timeoutMs);
       }),
@@ -51,6 +68,7 @@ export async function safeQuery<T>(
         }
       }
     }
+    if (options.throwOnError) throw error;
     return fallback;
   } finally {
     if (timeoutId) {

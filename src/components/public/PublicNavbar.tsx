@@ -20,6 +20,14 @@ export default function PublicNavbar({ settings, hoursLabel }: Props) {
   const [scrolled, setScrolled] = useState(false);
   const [mobileNavHidden, setMobileNavHidden] = useState(false);
 
+  const pathnameWithoutLocale = pathname
+    ? pathname === "/en"
+      ? "/"
+      : pathname.startsWith("/en/")
+        ? pathname.slice(3)
+        : pathname
+    : pathname;
+
   const clinicName = lang === "tr" ? settings.clinicName : settings.clinicNameEn;
   const address = lang === "tr" ? settings.address : settings.addressEn;
   const phoneHref = `tel:${settings.phone.replace(/\s/g, "")}`;
@@ -32,7 +40,7 @@ export default function PublicNavbar({ settings, hoursLabel }: Props) {
       const currentScrollY = window.scrollY;
       setScrolled(currentScrollY > 12);
 
-      if (window.innerWidth >= 1024 || open) {
+      if (window.innerWidth >= 1280 || open) {
         setMobileNavHidden(false);
       } else if (currentScrollY <= 24) {
         setMobileNavHidden(false);
@@ -79,18 +87,19 @@ export default function PublicNavbar({ settings, hoursLabel }: Props) {
     <header
       className={`sticky top-0 z-40 border-b border-[color:var(--border)] bg-[rgba(255,255,255,0.94)] backdrop-blur-md transition-all duration-300 ${
         scrolled ? "shadow-[0_10px_30px_rgba(16,38,56,0.08)]" : ""
-      } ${mobileNavHidden ? "-translate-y-full lg:translate-y-0" : "translate-y-0"}`}
+      } ${mobileNavHidden ? "-translate-y-full xl:translate-y-0" : "translate-y-0"}`}
     >
       <nav className="section-shell flex min-h-[84px] items-center justify-between gap-6">
-        <LocaleLink href="/" className="flex min-w-0 items-center gap-3">
+        <LocaleLink href="/" className="flex min-w-0 shrink-0 items-center gap-3">
           {settings.logoUrl ? (
             <Image
               src={settings.logoUrl}
               alt={clinicName}
-              width={42}
-              height={42}
-              sizes="42px"
-              className="h-10 w-auto rounded-xl object-contain"
+              width={2160}
+              height={720}
+              sizes="(min-width: 1280px) 240px, (min-width: 640px) 210px, 170px"
+              className="h-auto w-[170px] max-w-full object-contain sm:w-[210px] xl:w-[240px]"
+              priority
               unoptimized={settings.logoUrl.startsWith("data:")}
             />
           ) : (
@@ -98,21 +107,21 @@ export default function PublicNavbar({ settings, hoursLabel }: Props) {
               AD
             </div>
           )}
-          <div className="min-w-0">
+          {!settings.logoUrl && <div className="min-w-0">
             <div className="truncate text-[1.05rem] font-bold tracking-[-0.01em] text-[color:var(--text-primary)]">
               {clinicName}
             </div>
-          </div>
+          </div>}
         </LocaleLink>
 
-        <div className="hidden items-center gap-3 lg:flex">
+        <div className="hidden items-center gap-1 xl:flex">
           {links.map((link) => {
-            const active = pathname === link.href || pathname?.startsWith(`${link.href}/`);
+            const active = pathnameWithoutLocale === link.href || pathnameWithoutLocale?.startsWith(`${link.href}/`);
             return (
               <LocaleLink
                 key={link.href}
                 href={link.href}
-                className={`rounded-full px-5 py-2.5 text-sm font-semibold transition-colors ${
+                className={`rounded-full px-3 py-2.5 text-sm font-semibold transition-colors ${
                   active
                     ? "bg-[rgba(85,145,183,0.12)] text-[color:var(--accent-main)]"
                     : "text-[color:var(--text-secondary)] hover:text-[color:var(--text-primary)]"
@@ -149,7 +158,7 @@ export default function PublicNavbar({ settings, hoursLabel }: Props) {
               href={whatsappHref}
               target="_blank"
               rel="noopener noreferrer"
-              className="hidden btn-ghost xl:inline-flex"
+              className="!hidden btn-ghost xl:!inline-flex"
               aria-label="WhatsApp"
             >
               <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" className="h-4 w-4 text-[#25d366]">
@@ -158,12 +167,12 @@ export default function PublicNavbar({ settings, hoursLabel }: Props) {
             </a>
           ) : null}
 
-          <LocaleLink href="/appointment" className="hidden shrink-0 btn-primary sm:inline-flex">
+          <LocaleLink href="/appointment" className="!hidden shrink-0 btn-primary sm:!inline-flex">
             {lang === "tr" ? "Randevu Al" : "Book Now"}
           </LocaleLink>
 
           <button
-            className="rounded-xl border border-[color:var(--border-strong)] p-2.5 text-[color:var(--text-primary)] lg:hidden"
+            className="rounded-xl border border-[color:var(--border-strong)] p-2.5 text-[color:var(--text-primary)] xl:hidden"
             onClick={() => setOpen((value) => !value)}
             aria-label="Menu"
             aria-expanded={open}
@@ -181,7 +190,7 @@ export default function PublicNavbar({ settings, hoursLabel }: Props) {
       </nav>
 
       {open ? (
-        <div id="mobile-nav-panel" className="section-shell mb-4 rounded-2xl border border-[color:var(--border)] bg-white p-4 shadow-[var(--shadow-soft)] lg:hidden">
+        <div id="mobile-nav-panel" className="section-shell mb-4 rounded-2xl border border-[color:var(--border)] bg-white p-4 shadow-[var(--shadow-soft)] xl:hidden">
           <div className="mb-4 grid gap-3 rounded-xl bg-[color:var(--surface-muted)] p-4 text-sm text-[color:var(--text-secondary)]">
             {infoItems.map((item) => (
               <div key={item.label}>
@@ -199,7 +208,7 @@ export default function PublicNavbar({ settings, hoursLabel }: Props) {
 
           <div className="space-y-1">
             {links.map((link) => {
-              const active = pathname === link.href || pathname?.startsWith(`${link.href}/`);
+              const active = pathnameWithoutLocale === link.href || pathnameWithoutLocale?.startsWith(`${link.href}/`);
               return (
                 <LocaleLink
                   key={link.href}

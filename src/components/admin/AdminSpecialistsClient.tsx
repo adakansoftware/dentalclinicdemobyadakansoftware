@@ -58,6 +58,11 @@ function SpecialistForm({ specialist, onClose }: { specialist?: SpecialistItem; 
         <form action={(fd) => startTransition(() => void formAction(fd))} className="space-y-4 p-6">
           {specialist ? <input type="hidden" name="id" value={specialist.id} /> : null}
           <input type="hidden" name="photoUrl" value={photoValue} />
+          {!specialist ? (
+            <p className="text-sm text-[color:var(--text-secondary)]">
+              Kontrol Muayenesi hizmeti mevcutsa otomatik atanır. Hizmet atamalarını kayıt sonrası düzenleyebilirsiniz.
+            </p>
+          ) : null}
           {state.error ? <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{state.error}</div> : null}
           {fileError ? <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-700">{fileError}</div> : null}
           <div className="grid grid-cols-2 gap-4">

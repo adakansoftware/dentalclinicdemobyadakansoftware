@@ -12,11 +12,18 @@ function normalizeRuntimeDatabaseUrl(databaseUrl: string) {
     const url = new URL(databaseUrl);
     const host = url.hostname.toLowerCase();
     const isManagedPostgres = host.includes("neon.tech") || host.includes("pooler.");
-    const sslMode = url.searchParams.get("sslmode");
-    const sslAccept = url.searchParams.get("sslaccept");
-
-    if (isManagedPostgres && sslMode === "require" && !sslAccept) {
-      url.searchParams.set("sslaccept", "accept_invalid_certs");
+    if (isManagedPostgres) {
+      // Retire idle sockets before the managed database suspends. Explicit
+      // deployment settings take precedence over these small-pool defaults.
+      const defaults = {
+        connection_limit: "5",
+        connect_timeout: "10",
+        pool_timeout: "10",
+        max_idle_connection_lifetime: "30",
+      };
+      for (const [key, value] of Object.entries(defaults)) {
+        if (!url.searchParams.has(key)) url.searchParams.set(key, value);
+      }
     }
 
     if (process.platform === "win32" && process.env.NODE_ENV !== "production") {

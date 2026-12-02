@@ -53,7 +53,7 @@ export const DEMO_CLINIC_PROFILE = {
 export const DEFAULT_SETTINGS: SiteSettings = {
   ...DEMO_CLINIC_PROFILE,
   mapEmbedUrl: "",
-  logoUrl: "",
+  logoUrl: "/images/brand/adakan-dental-logo.png",
   faviconUrl: "",
 };
 
@@ -94,7 +94,7 @@ function resolveBrandSocialUrl(value: string | undefined, fallback: string) {
 }
 
 export async function getSiteSettings(): Promise<SiteSettings> {
-  const rows = await safeQuery("site settings", () => prisma.siteSetting.findMany(), []);
+  const rows = await safeQuery("site settings", () => prisma.siteSetting.findMany(), [], { retryRead: true });
   const map: Record<string, string> = {};
 
   for (const row of rows) {

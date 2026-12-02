@@ -16,15 +16,16 @@ interface Props {
   services: ServiceData[];
   specialists: SpecialistData[];
   reviews: ReviewData[];
+  stats: { serviceCount: number; specialistCount: number; reviewCount: number };
 }
 
-export default function HomeClient({ settings, services, specialists, reviews }: Props) {
+export default function HomeClient({ settings, services, specialists, reviews, stats }: Props) {
   const { lang } = useLang();
 
   return (
     <>
       <HeroSection lang={lang} settings={settings} />
-      <StatsBand lang={lang} services={services} specialists={specialists} reviews={reviews} />
+      <StatsBand lang={lang} stats={stats} />
       <WhyUsSection lang={lang} />
       <ServicesSection lang={lang} services={services} />
       <SpecialistsSection lang={lang} specialists={specialists} />

@@ -85,10 +85,17 @@ export async function createSpecialistAction(_prev: ActionResult, formData: Form
     route: "action:createSpecialist",
     event: "specialist_created",
     execute: async () => {
+      const controlExamination = await prisma.service.findUnique({
+        where: { slug: "kontrol-muayenesi" },
+        select: { id: true },
+      });
       await prisma.specialist.create({
         data: {
           ...parsed.data,
           photoUrl,
+          specialistServices: controlExamination
+            ? { create: { serviceId: controlExamination.id } }
+            : undefined,
         },
       });
 

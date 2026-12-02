@@ -63,16 +63,16 @@ export default function PublicFooter({ settings }: Props) {
                 <Image
                   src={settings.logoUrl}
                   alt={clinicName}
-                  width={44}
-                  height={44}
-                  sizes="44px"
-                  className="h-11 w-auto rounded-xl object-contain"
+                  width={2160}
+                  height={720}
+                  sizes="280px"
+                  className="h-auto w-[280px] max-w-full rounded-xl bg-white p-2 object-contain"
                   unoptimized={settings.logoUrl.startsWith("data:")}
                 />
               ) : (
                 <div className="grid h-11 w-11 place-items-center rounded-xl bg-white/10 text-sm font-bold text-white">AD</div>
               )}
-              <div className="text-lg font-bold tracking-[-0.01em] text-white">{clinicName}</div>
+              {!settings.logoUrl && <div className="text-lg font-bold tracking-[-0.01em] text-white">{clinicName}</div>}
             </div>
 
             <p className="text-sm leading-relaxed text-[rgba(232,241,247,0.72)]">
@@ -138,8 +138,8 @@ export default function PublicFooter({ settings }: Props) {
           <div>
             &copy; {new Date().getFullYear()} {clinicName}. {t("footer", "rights", lang)}
           </div>
-          <div>
-            Design by{" "}
+          <div className="footer-design-credit">
+            Designed by{" "}
             <a
               href="https://www.adakansoftware.com"
               target="_blank"

@@ -1,5 +1,6 @@
 import { PrismaClient } from "@prisma/client";
 import bcrypt from "bcryptjs";
+import { controlExaminationService } from "./control-examination";
 
 const prisma = new PrismaClient();
 const LEGACY_ADMIN_EMAIL = "admin@klinik.com";
@@ -94,7 +95,7 @@ async function main() {
     },
     { key: "primaryColor", value: "#1a6b8a" },
     { key: "accentColor", value: "#f0a500" },
-    { key: "logoUrl", value: "" },
+    { key: "logoUrl", value: "/images/brand/adakan-dental-logo.png" },
     { key: "faviconUrl", value: "" },
   ];
 
@@ -194,6 +195,8 @@ async function main() {
     },
   ];
 
+  services.push(controlExaminationService);
+
   const createdServices: Record<string, string> = {};
   for (const service of services) {
     const created = await prisma.service.upsert({
@@ -266,7 +269,7 @@ async function main() {
 
   for (const assignment of assignments) {
     const specialistId = createdSpecialists[assignment.specialist];
-    for (const serviceSlug of assignment.services) {
+    for (const serviceSlug of [...assignment.services, controlExaminationService.slug]) {
       const serviceId = createdServices[serviceSlug];
       if (specialistId && serviceId) {
         await prisma.specialistService.upsert({
