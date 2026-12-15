@@ -20,7 +20,12 @@ import CancelPanel from "@/components/public/appointment/CancelPanel";
 import type { SpecialistItem } from "@/components/public/appointment/types";
 import { useLang } from "@/context/LangContext";
 import { t } from "@/lib/translations";
-import type { ActionResult, PublicAppointmentLookupItem, ServiceData, TimeSlot } from "@/types";
+import type {
+  ActionResult,
+  PublicAppointmentLookupItem,
+  ServiceData,
+  TimeSlot,
+} from "@/types";
 
 interface Props {
   services: ServiceData[];
@@ -29,10 +34,15 @@ interface Props {
   preselectedSpecialistId?: string;
 }
 
-const STEP_LABELS = ["step1", "step2", "step3", "step4", "step5"] as const;
+const STEP_LABELS = {
+  tr: ["Tedavi", "Hekim", "Tarih ve saat", "Şikayet", "Bilgiler"],
+  en: ["Treatment", "Clinician", "Date & time", "Notes", "Details"],
+};
 const initialState: ActionResult = { success: false };
 const cancelInitialState: ActionResult = { success: false };
-const lookupInitialState: ActionResult<PublicAppointmentLookupItem[]> = { success: false };
+const lookupInitialState: ActionResult<PublicAppointmentLookupItem[]> = {
+  success: false,
+};
 
 export default function AppointmentClient({
   services,
@@ -42,31 +52,42 @@ export default function AppointmentClient({
 }: Props) {
   const { lang } = useLang();
 
-  const [step, setStep] = useState(preselectedServiceId ? (preselectedSpecialistId ? 3 : 2) : 1);
+  const [step, setStep] = useState(
+    preselectedServiceId ? (preselectedSpecialistId ? 3 : 2) : 1,
+  );
   const [selectedService, setSelectedService] = useState<ServiceData | null>(
-    services.find((service) => service.id === preselectedServiceId) ?? null
+    services.find((service) => service.id === preselectedServiceId) ?? null,
   );
-  const [selectedSpecialist, setSelectedSpecialist] = useState<SpecialistItem | null>(
-    specialists.find((specialist) => specialist.id === preselectedSpecialistId) ?? null
-  );
+  const [selectedSpecialist, setSelectedSpecialist] =
+    useState<SpecialistItem | null>(
+      specialists.find(
+        (specialist) => specialist.id === preselectedSpecialistId,
+      ) ?? null,
+    );
   const [selectedDate, setSelectedDate] = useState("");
   const [selectedSlot, setSelectedSlot] = useState<TimeSlot | null>(null);
   const [complaint, setComplaint] = useState("");
   const [slots, setSlots] = useState<TimeSlot[]>([]);
   const [slotsLoading, setSlotsLoading] = useState(false);
-  const [state, formAction, isPending] = useActionState(createAppointmentAction, initialState);
+  const [state, formAction, isPending] = useActionState(
+    createAppointmentAction,
+    initialState,
+  );
   const [cancelState, cancelFormAction, isCancelPending] = useActionState(
     cancelAppointmentByPhoneAction,
-    cancelInitialState
+    cancelInitialState,
   );
   const [lookupState, lookupFormAction, isLookupPending] = useActionState(
     lookupAppointmentsByPhoneAction,
-    lookupInitialState
+    lookupInitialState,
   );
 
   const availableSpecialists = selectedService
     ? specialists.filter((specialist) =>
-        specialist.specialistServices.some((specialistService) => specialistService.serviceId === selectedService.id)
+        specialist.specialistServices.some(
+          (specialistService) =>
+            specialistService.serviceId === selectedService.id,
+        ),
       )
     : specialists;
 
@@ -77,36 +98,54 @@ export default function AppointmentClient({
     }
 
     setSlotsLoading(true);
-    void getAvailableSlotsAction(selectedSpecialist.id, selectedDate).then((availableSlots) => {
-      setSlots(availableSlots);
-      setSelectedSlot(null);
-      setSlotsLoading(false);
-    });
+    void getAvailableSlotsAction(selectedSpecialist.id, selectedDate).then(
+      (availableSlots) => {
+        setSlots(availableSlots);
+        setSelectedSlot(null);
+        setSlotsLoading(false);
+      },
+    );
   }, [selectedDate, selectedSpecialist]);
 
   const today = new Date().toISOString().split("T")[0] ?? "";
-  const stepLabels = STEP_LABELS.map((key) => t("appointment", key, lang));
+  const stepLabels = STEP_LABELS[lang];
 
   const summaryRows = [
     selectedService
-      ? { label: t("appointment", "service", lang), value: lang === "tr" ? selectedService.nameTr : selectedService.nameEn }
+      ? {
+          label: t("appointment", "service", lang),
+          value:
+            lang === "tr" ? selectedService.nameTr : selectedService.nameEn,
+        }
       : null,
     selectedSpecialist
-      ? { label: t("appointment", "specialist", lang), value: lang === "tr" ? selectedSpecialist.nameTr : selectedSpecialist.nameEn }
+      ? {
+          label: t("appointment", "specialist", lang),
+          value:
+            lang === "tr"
+              ? selectedSpecialist.nameTr
+              : selectedSpecialist.nameEn,
+        }
       : null,
     selectedDate
       ? {
           label: t("appointment", "date", lang),
-          value: new Date(selectedDate).toLocaleDateString(lang === "tr" ? "tr-TR" : "en-US", {
-            weekday: "long",
-            year: "numeric",
-            month: "long",
-            day: "numeric",
-          }),
+          value: new Date(selectedDate).toLocaleDateString(
+            lang === "tr" ? "tr-TR" : "en-US",
+            {
+              weekday: "long",
+              year: "numeric",
+              month: "long",
+              day: "numeric",
+            },
+          ),
         }
       : null,
     selectedSlot
-      ? { label: t("appointment", "time", lang), value: `${selectedSlot.startTime} - ${selectedSlot.endTime}` }
+      ? {
+          label: t("appointment", "time", lang),
+          value: `${selectedSlot.startTime} - ${selectedSlot.endTime}`,
+        }
       : null,
     complaint.trim()
       ? {
@@ -121,11 +160,13 @@ export default function AppointmentClient({
 
   if (state.success) {
     return (
-      <section className="section-block">
+      <section className="section-block mt-20">
         <div className="section-shell">
           <div className="success-panel mx-auto max-w-xl">
             <h2 className="text-3xl font-semibold tracking-[-0.01em] text-[color:var(--text-primary)]">
-              {lang === "tr" ? "Randevu talebiniz alındı" : "Your appointment request has been received"}
+              {lang === "tr"
+                ? "Randevu talebiniz alındı"
+                : "Your appointment request has been received"}
             </h2>
             <p className="mt-4 text-base leading-relaxed text-[color:var(--text-secondary)]">
               {t("appointment", "success", lang)}
@@ -139,43 +180,27 @@ export default function AppointmentClient({
   return (
     <>
       <PageHero
-        kicker={lang === "tr" ? "Online Randevu" : "Online Appointment"}
         title={t("appointment", "title", lang)}
         subtitle={
           lang === "tr"
-            ? "Hizmet, uzman, tarih ve saat seçimini net, düzenli ve sakin bir akışla tamamlayabilirsiniz."
-            : "Choose service, specialist, date, and time through a clear, structured, and calm booking flow."
+            ? "Tedavi ve hekim seçerek size uygun saatleri inceleyin."
+            : "Choose a treatment and clinician to view available times."
         }
-        minimal
-      >
-        <div className="hero-panel hero-panel--compact p-5">
-          <div className="space-y-3">
-            {stepLabels.map((label, index) => {
-              const active = index + 1 === step;
-              const done = index + 1 < step;
-
-              return (
-                <div
-                  key={label}
-                  className={`flex items-center gap-3 rounded-xl px-4 py-3 ${
-                    active
-                      ? "bg-[rgba(85,145,183,0.12)] text-[color:var(--text-primary)]"
-                      : done
-                        ? "bg-[color:var(--surface-muted)] text-[color:var(--text-primary)]"
-                        : "bg-[color:var(--surface-muted)] text-[color:var(--text-secondary)] opacity-70"
-                  }`}
-                >
-                  <span className="step-badge">{String(index + 1).padStart(2, "0")}</span>
-                  <span className={`text-sm ${active ? "font-bold" : "font-medium"}`}>{label}</span>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      </PageHero>
-
+      />
       <section className="section-block">
         <div className="section-shell">
+          <ol className="stepper">
+            {stepLabels.map((label, index) => (
+              <li
+                key={label}
+                aria-current={step === index + 1 ? "step" : undefined}
+                className={`step-item ${index + 1 === step ? "active" : index + 1 < step ? "complete" : ""}`}
+              >
+                <span className="step-dot">{index + 1}</span>
+                {label}
+              </li>
+            ))}
+          </ol>
           <div className="grid items-start gap-8 lg:grid-cols-[1.02fr_0.98fr]">
             <div>
               {state.error ? (
@@ -239,7 +264,10 @@ export default function AppointmentClient({
                 />
               ) : null}
 
-              {step === 5 && selectedService && selectedSpecialist && selectedSlot ? (
+              {step === 5 &&
+              selectedService &&
+              selectedSpecialist &&
+              selectedSlot ? (
                 <StepDetails
                   lang={lang}
                   selectedService={selectedService}
@@ -257,8 +285,19 @@ export default function AppointmentClient({
             <div className="space-y-6 lg:sticky lg:top-28">
               <SummaryPanel lang={lang} summaryRows={summaryRows} />
               <InfoPanel lang={lang} />
-              <LookupPanel lang={lang} lookupState={lookupState} isLookupPending={isLookupPending} lookupFormAction={lookupFormAction} />
-              <CancelPanel lang={lang} today={today} cancelState={cancelState} isCancelPending={isCancelPending} cancelFormAction={cancelFormAction} />
+              <LookupPanel
+                lang={lang}
+                lookupState={lookupState}
+                isLookupPending={isLookupPending}
+                lookupFormAction={lookupFormAction}
+              />
+              <CancelPanel
+                lang={lang}
+                today={today}
+                cancelState={cancelState}
+                isCancelPending={isCancelPending}
+                cancelFormAction={cancelFormAction}
+              />
             </div>
           </div>
         </div>

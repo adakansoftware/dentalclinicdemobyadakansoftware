@@ -1,11 +1,13 @@
+import { Header, Footer } from "@/components/public/Clinic";
+import "@fontsource-variable/manrope";
+import "@fontsource/bodoni-moda/400.css";
+import "@fontsource/bodoni-moda/400-italic.css";
+import "./clinic.css";
 import type { ReactNode } from "react";
 import { getSiteSettings } from "@/lib/settings";
 import { buildPublicPageMetadata } from "@/lib/seo";
-import { prisma } from "@/lib/prisma";
-import { safeQuery } from "@/lib/safe-query";
 import { LangProvider } from "@/context/LangContext";
-import PublicNavbar from "@/components/public/PublicNavbar";
-import PublicFooter from "@/components/public/PublicFooter";
+
 import ConversionDock from "@/components/public/ConversionDock";
 import type { Metadata } from "next";
 
@@ -19,30 +21,19 @@ export async function generateMetadata(): Promise<Metadata> {
   });
 }
 
-export default async function PublicLayout({ children }: { children: ReactNode }) {
-  const [settings, workingHours] = await Promise.all([
-    getSiteSettings(),
-    safeQuery(
-      "public layout working hours",
-      () =>
-        prisma.workingHour.findMany({
-          where: { specialist: { isActive: true }, isOpen: true },
-          orderBy: [{ dayOfWeek: "asc" }, { startTime: "asc" }],
-          distinct: ["dayOfWeek"],
-        }),
-      []
-    ),
-  ]);
-
-  const hoursLabel = workingHours.length ? `${workingHours[0]?.startTime ?? ""} - ${workingHours[0]?.endTime ?? ""}`.trim() : "";
-
+export default async function PublicLayout({
+  children,
+}: {
+  children: ReactNode;
+}) {
+  const settings = await getSiteSettings();
   return (
     <LangProvider>
-      <div className="public-shell min-h-screen">
-        <PublicNavbar settings={settings} hoursLabel={hoursLabel} />
-      <main>{children}</main>
-      <ConversionDock settings={settings} />
-      <PublicFooter settings={settings} />
+      <div className="public-shell clinic min-h-screen">
+        <Header settings={settings} />
+        <main>{children}</main>
+        <ConversionDock settings={settings} />
+        <Footer settings={settings} />
       </div>
     </LangProvider>
   );

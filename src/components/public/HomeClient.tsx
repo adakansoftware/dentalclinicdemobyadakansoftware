@@ -1,37 +1,45 @@
 "use client";
-
-import { useLang } from "@/context/LangContext";
-import HeroSection from "@/components/public/home/HeroSection";
-import StatsBand from "@/components/public/home/StatsBand";
-import WhyUsSection from "@/components/public/home/WhyUsSection";
-import ServicesSection from "@/components/public/home/ServicesSection";
-import SpecialistsSection from "@/components/public/home/SpecialistsSection";
-import ReviewsSection from "@/components/public/home/ReviewsSection";
-import ContactSection from "@/components/public/home/ContactSection";
-import FinalCta from "@/components/public/home/FinalCta";
-import type { ReviewData, ServiceData, SiteSettings, SpecialistData } from "@/types";
-
+import {
+  Hero,
+  ClinicIntro,
+  TreatmentsSection,
+  SpecialistsSection,
+  GallerySection,
+  ReviewsSection,
+  FAQSection,
+  ContactCta,
+} from "./Clinic";
+import type {
+  SiteSettings,
+  FAQData,
+  ServiceData,
+  SpecialistData,
+  ReviewData,
+} from "@/types";
 interface Props {
   settings: SiteSettings;
   services: ServiceData[];
   specialists: SpecialistData[];
   reviews: ReviewData[];
-  stats: { serviceCount: number; specialistCount: number; reviewCount: number };
+  faqs: FAQData[];
 }
-
-export default function HomeClient({ settings, services, specialists, reviews, stats }: Props) {
-  const { lang } = useLang();
-
+export default function HomeClient({
+  settings,
+  services,
+  specialists,
+  reviews,
+  faqs,
+}: Props) {
   return (
     <>
-      <HeroSection lang={lang} settings={settings} />
-      <StatsBand lang={lang} stats={stats} />
-      <WhyUsSection lang={lang} />
-      <ServicesSection lang={lang} services={services} />
-      <SpecialistsSection lang={lang} specialists={specialists} />
-      <ReviewsSection lang={lang} reviews={reviews} />
-      <ContactSection lang={lang} settings={settings} />
-      <FinalCta lang={lang} />
+      <Hero settings={settings} />
+      <ClinicIntro settings={settings} />
+      <TreatmentsSection services={services} />
+      <SpecialistsSection specialists={specialists} />
+      <GallerySection />
+      <ReviewsSection reviews={reviews} />
+      <FAQSection faqs={faqs} />
+      <ContactCta />
     </>
   );
 }

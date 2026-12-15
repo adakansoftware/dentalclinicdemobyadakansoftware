@@ -22,9 +22,9 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function HomePage() {
-  const [settings, services, specialists, publicReviews, fallbackReviews, serviceCount, specialistCount, reviewCount] = await Promise.all([
+  const [settings, services, specialists, publicReviews, fallbackReviews, faqs] = await Promise.all([
     getSiteSettings(),
-    safeQuery("home services", () => prisma.service.findMany({ where: { isActive: true }, orderBy: { order: "asc" }, take: 6 }), []),
+    safeQuery("home services", () => prisma.service.findMany({ where: { isActive: true }, orderBy: { order: "asc" } }), []),
     safeQuery("home specialists", () => prisma.specialist.findMany({ where: { isActive: true }, orderBy: { order: "asc" }, take: 3 }), []),
     getPublicReviews(3),
     safeQuery("home fallback reviews", () => prisma.review.findMany({
@@ -32,9 +32,7 @@ export default async function HomePage() {
       orderBy: { createdAt: "desc" },
       take: 3,
     }), []),
-    safeQuery("home service count", () => prisma.service.count({ where: { isActive: true } }), 0),
-    safeQuery("home specialist count", () => prisma.specialist.count({ where: { isActive: true } }), 0),
-    safeQuery("home review count", () => prisma.review.count({ where: { isApproved: true, isVisible: true } }), 0),
+    safeQuery("home faq",()=>prisma.fAQItem.findMany({where:{isActive:true},orderBy:{order:"asc"},take:5}),[]),
   ]);
 
   const reviews =
@@ -50,11 +48,6 @@ export default async function HomePage() {
           isVisible: review.isVisible,
           createdAt: review.createdAt.toISOString(),
         }));
-
-  const totalReviewCount =
-    typeof publicReviews.totalReviews === "number" && publicReviews.totalReviews > 0
-      ? publicReviews.totalReviews
-      : reviewCount;
 
   const clinicJsonLd = await buildClinicJsonLd(settings);
   const resolvedServices = services.map((service) => ({
@@ -74,11 +67,7 @@ export default async function HomePage() {
         services={resolvedServices}
         specialists={resolvedSpecialists}
         reviews={reviews}
-        stats={{
-          serviceCount,
-          specialistCount,
-          reviewCount: totalReviewCount,
-        }}
+        faqs={faqs}
       />
     </>
   );
