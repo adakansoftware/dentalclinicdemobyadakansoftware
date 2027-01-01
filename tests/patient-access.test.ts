@@ -43,7 +43,7 @@ test("a lookup link cannot authorize cancellation, another patient or a second s
   const token = await requestLink();
   expect(await requirePatientAccess({ ...user, date: "2030-01-01" }, token)).toBeTruthy();
   expect(await requirePatientAccess({ ...user, patientName: "Other" }, token)).toBeTruthy();
-  expect(await requirePatientAccess(user, token)).toBeNull();
+  expect(await requirePatientAccess({ ...user, patientPhone: "+90 555 111 22 33" }, token)).toBeNull();
   expect(await requirePatientAccess(user, token)).toBeTruthy();
 });
 

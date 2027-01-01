@@ -1,3 +1,4 @@
+import { normalizePatientPhone } from "@/lib/patient-phone";
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { getEnv } from "@/lib/env";
 import { prisma } from "@/lib/prisma";
@@ -21,8 +22,7 @@ export async function requirePatientAccess(input: Request, token: FormDataEntryV
   const unavailable = english ? "Please contact the clinic for verification." : "Doğrulama için klinikle iletişime geçin.";
   const origin = env.NEXT_PUBLIC_SITE_URL || env.NEXT_PUBLIC_APP_URL;
   if (env.SMS_ENABLED !== "true" || !origin || new URL(origin).protocol !== "https:") return unavailable;
-  const phone = input.patientPhone.replace(/\D/g, "");
-  const destination = phone.replace(/^(?:90|0)?(5\d{9})$/, "90$1");
+  const destination = normalizePatientPhone(input.patientPhone);
   if (!/^905\d{9}$/.test(destination)) return unavailable;
   const digest = (value: string) => createHmac("sha256", env.SESSION_SECRET).update(value).digest("hex");
   const name = input.patientName.trim().replace(/\s+/g, " ").toLocaleLowerCase("tr-TR");

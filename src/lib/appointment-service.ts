@@ -1,3 +1,4 @@
+import { normalizePatientPhone, phoneLookupVariants } from "@/lib/patient-phone";
 import { prisma } from "@/lib/prisma";
 import { lockSchedule } from "@/lib/appointment-conflicts";
 import { canTransitionAppointmentStatus } from "@/lib/appointment-state";
@@ -7,10 +8,6 @@ import { enqueueStatusSms } from "@/lib/sms";
 import { getSiteSettings } from "@/lib/settings";
 import { BackendError } from "@/lib/backend-errors";
 import type { PublicAppointmentLookupItem } from "@/types";
-
-function normalizePhoneForComparison(phone: string) {
-  return phone.replace(/\D/g, "");
-}
 
 function normalizeNameForComparison(name: string) {
   return name
@@ -28,6 +25,7 @@ async function getAppointmentIdsByNormalizedPhone(params: {
   activeOnly?: boolean;
   limit: number;
 }) {
+  const variants = phoneLookupVariants(params.normalizedPhone);
   const rows =
     params.activeOnly && params.endUtc
       ? await prisma.$queryRaw<Array<{ id: string }>>`
@@ -36,7 +34,7 @@ async function getAppointmentIdsByNormalizedPhone(params: {
           WHERE "date" >= ${params.startUtc}
             AND "date" <= ${params.endUtc}
             AND "status" IN ('PENDING', 'CONFIRMED')
-            AND regexp_replace("patientPhone", '\\D', '', 'g') = ${params.normalizedPhone}
+            AND regexp_replace("patientPhone", '\\D', '', 'g') = ANY(${variants}::text[])
           ORDER BY "date" ASC, "startTime" ASC
           LIMIT ${params.limit}
         `
@@ -44,7 +42,7 @@ async function getAppointmentIdsByNormalizedPhone(params: {
           SELECT id
           FROM "Appointment"
           WHERE "date" >= ${params.startUtc}
-            AND regexp_replace("patientPhone", '\\D', '', 'g') = ${params.normalizedPhone}
+            AND regexp_replace("patientPhone", '\\D', '', 'g') = ANY(${variants}::text[])
           ORDER BY "date" ASC, "startTime" ASC
           LIMIT ${params.limit}
         `;
@@ -157,7 +155,7 @@ export interface CancelAppointmentByPhoneRecordInput {
 }
 
 export async function cancelAppointmentByPhoneRecord(input: CancelAppointmentByPhoneRecordInput) {
-  const normalizedPhone = normalizePhoneForComparison(input.patientPhone);
+  const normalizedPhone = normalizePatientPhone(input.patientPhone);
   const normalizedName = normalizeNameForComparison(input.patientName);
   const { startUtc, endUtc } = getUtcRangeForTurkeyDate(input.date);
 
@@ -184,14 +182,13 @@ export async function cancelAppointmentByPhoneRecord(input: CancelAppointmentByP
 
   const matchingAppointments = activeAppointments.filter(
     (appointment) =>
-      normalizePhoneForComparison(appointment.patientPhone) === normalizedPhone &&
+      normalizePatientPhone(appointment.patientPhone) === normalizedPhone &&
       normalizeNameForComparison(appointment.patientName) === normalizedName
   );
 
   if (matchingAppointments.length > 1) {
     throw new BackendError("APPOINTMENT_CANCEL_CONFLICT", "Multiple matching appointments found", {
       date: input.date,
-      normalizedPhone,
     });
   }
 
@@ -233,7 +230,7 @@ export interface LookupAppointmentsByPhoneRecordInput {
 export async function lookupAppointmentsByPhoneRecord(
   input: LookupAppointmentsByPhoneRecordInput
 ): Promise<PublicAppointmentLookupItem[]> {
-  const normalizedPhone = normalizePhoneForComparison(input.patientPhone);
+  const normalizedPhone = normalizePatientPhone(input.patientPhone);
   const normalizedName = normalizeNameForComparison(input.patientName);
   const { startUtc } = getUtcRangeForTurkeyDate(input.fromDate);
 
@@ -271,7 +268,7 @@ export async function lookupAppointmentsByPhoneRecord(
   return appointments
     .filter(
       (appointment) =>
-        normalizePhoneForComparison(appointment.patientPhone) === normalizedPhone &&
+        normalizePatientPhone(appointment.patientPhone) === normalizedPhone &&
         normalizeNameForComparison(appointment.patientName) === normalizedName &&
         compareDateStrings(dateToIsoDate(appointment.date), input.fromDate) >= 0
     )

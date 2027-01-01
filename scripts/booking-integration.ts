@@ -56,7 +56,7 @@ async function main() {
     ]);
     const other = await book("13:00", "14:00");
     await prisma.appointment.update({ where: { id: other.id }, data: { patientName: "another" } });
-    const cancelled = await cancelAppointmentByPhoneRecord({ ...patient, date });
+    const cancelled = await cancelAppointmentByPhoneRecord({ ...patient, patientPhone: "+90 555 111 22 33", date });
     assert.equal(cancelled?.startTime, row.endTime);
     assert.equal(await prisma.appointmentHistory.count({
       where: { appointmentId: cancelled?.id, actor: "PATIENT", nextStatus: "CANCELLED" },
