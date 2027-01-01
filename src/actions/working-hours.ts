@@ -9,7 +9,7 @@ import { dateOnlyToDbDate, getTodayDateInTurkey } from "@/lib/date";
 import { recordIdSchema, sanitizeTextareaInput } from "@/lib/input";
 import type { ActionResult } from "@/types";
 
-class ScheduleConflict extends Error {}
+import { BackendError, isBackendError } from "@/lib/backend-errors";
 
 const timeSchema = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/);
 
@@ -58,7 +58,7 @@ export async function upsertWorkingHourAction(_prev: ActionResult, formData: For
         });
         if (upcoming.some(a => a.date.getUTCDay() === dayOfWeek &&
           (!rest.isOpen || a.startTime < rest.startTime || a.endTime > rest.endTime))) {
-          throw new ScheduleConflict();
+          throw new BackendError("SCHEDULE_CONFLICT");
         }
         await tx.workingHour.upsert({
           where: { specialistId_dayOfWeek: { specialistId, dayOfWeek } },
@@ -76,7 +76,7 @@ export async function upsertWorkingHourAction(_prev: ActionResult, formData: For
         revalidate: ["/admin/working-hours"],
       };
     },
-    getErrorMessage: (error) => error instanceof ScheduleConflict ? "Aktif randevu ile çakışıyor." : "Calisma saati kaydedilemedi",
+    getErrorMessage: (error) => isBackendError(error, "SCHEDULE_CONFLICT") ? "Aktif randevu ile çakışıyor." : "Calisma saati kaydedilemedi",
   });
 }
 
@@ -112,7 +112,7 @@ export async function createBlockedSlotAction(_prev: ActionResult, formData: For
     execute: async () => {
       await prisma.$transaction(async (tx) => {
         await lockSchedule(tx, parsed.data.specialistId);
-        if (await hasConflictingActiveAppointment(tx, parsed.data)) throw new ScheduleConflict();
+        if (await hasConflictingActiveAppointment(tx, parsed.data)) throw new BackendError("SCHEDULE_CONFLICT");
         await tx.blockedSlot.create({
           data: { ...parsed.data, date: dateOnlyToDbDate(parsed.data.date), reason: parsed.data.reason ?? "" },
         });
@@ -128,7 +128,7 @@ export async function createBlockedSlotAction(_prev: ActionResult, formData: For
         revalidate: ["/admin/blocked-slots"],
       };
     },
-    getErrorMessage: (error) => error instanceof ScheduleConflict ? "Aktif randevu ile çakışıyor." : "Bloke saat olusturulamadi",
+    getErrorMessage: (error) => isBackendError(error, "SCHEDULE_CONFLICT") ? "Aktif randevu ile çakışıyor." : "Bloke saat olusturulamadi",
   });
 }
 

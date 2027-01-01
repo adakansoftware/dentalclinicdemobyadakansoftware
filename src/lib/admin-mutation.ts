@@ -5,7 +5,8 @@ import { logAdminEvent } from "@/lib/admin-audit";
 import { getSuspicionDecisionAsync, recordSuspiciousActivityAsync } from "@/lib/attack-monitor";
 import { logEvent } from "@/lib/observability";
 import { isTrustedMutationOrigin } from "@/lib/request-origin";
-import { ResilienceError, runWithCircuitBreaker, runWithConcurrencyLimit, runWithTimeout } from "@/lib/resilience";
+import { ResilienceError, runWithCircuitBreaker, runWithConcurrencyLimit } from "@/lib/resilience";
+import { isBackendError } from "@/lib/backend-errors";
 import { buildIpRateLimitKeyFromHeaders, getRateLimitDecisionByKeyAsync } from "@/lib/security";
 import type { ActionResult } from "@/types";
 
@@ -117,16 +118,22 @@ export async function runAdminMutation<T = unknown>(
   }
 
   try {
-    const result = await runWithCircuitBreaker(
-      "admin-mutations",
-      { failureThreshold: 5, cooldownMs: 30_000, halfOpenMaxConcurrent: 1 },
-      () =>
-        runWithConcurrencyLimit("admin-mutations-global", 8, () =>
-          runWithConcurrencyLimit(`admin-mutation-route:${options.route}`, 2, () =>
-            runWithTimeout(12_000, () => options.execute(admin.id))
-          )
-        )
+    const scope = `admin-mutation-route:${options.route}`;
+    const outcome = await runWithConcurrencyLimit("admin-mutations-global", 8, () =>
+      runWithConcurrencyLimit(scope, 2, () =>
+        runWithCircuitBreaker(scope, { failureThreshold: 5, cooldownMs: 30_000 }, async () => {
+          try {
+            // Racing a timer cannot cancel a database commit. Keep the permit until it settles.
+            return { ok: true as const, result: await options.execute(admin.id) };
+          } catch (error) {
+            if (!isBackendError(error)) throw error;
+            return { ok: false as const, error };
+          }
+        })
+      )
     );
+    if (!outcome.ok) throw outcome.error;
+    const result = outcome.result;
 
     logAdminEvent({
       admin,
@@ -136,7 +143,13 @@ export async function runAdminMutation<T = unknown>(
     });
 
     if (result.revalidate?.length) {
-      applyRevalidation(result.revalidate);
+      try {
+        applyRevalidation(result.revalidate);
+      } catch {
+        // The write already committed. Retrying it could create a second record.
+        logEvent({ level: "warn", route: options.route, event: "admin_revalidation_failed" });
+        return { success: true, data: result.data, message: "Kaydedildi. Güncel veriler için sayfayı yenileyin." };
+      }
     }
 
     return {
@@ -145,10 +158,6 @@ export async function runAdminMutation<T = unknown>(
       message: result.message,
     };
   } catch (error) {
-    if (error instanceof ResilienceError) {
-      await recordSuspiciousActivityAsync(clientIpKey, error.code === "CIRCUIT_OPEN" ? 2 : 1);
-    }
-
     const message = options.getErrorMessage?.(error) ?? "Islem tamamlanamadi";
 
     logAdminEvent({

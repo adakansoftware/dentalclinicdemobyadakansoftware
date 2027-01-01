@@ -171,7 +171,7 @@ export async function updateAppointmentStatusAction(_prev: ActionResult, formDat
     execute: async (adminId) => {
       const key = buildActionReplayKey("admin-appointment-status", [adminId, id, status, adminNote]);
       if ((await claimActionReplayAsync(key, 15_000)).duplicate) {
-        throw new Error("DUPLICATE_APPOINTMENT_UPDATE");
+        throw new BackendError("DUPLICATE_APPOINTMENT_UPDATE");
       }
       const { previousAppointment, updatedAppointment } = await updateAppointmentStatusRecord({
         id, status, adminNote, adminId,
@@ -189,7 +189,7 @@ export async function updateAppointmentStatusAction(_prev: ActionResult, formDat
       if (isBackendError(error, "APPOINTMENT_STATUS_CONFLICT")) {
         return "Randevu veya takvim değişti. Güncel durumu kontrol edin.";
       }
-      if (error instanceof Error && error.message === "DUPLICATE_APPOINTMENT_UPDATE") {
+      if (isBackendError(error, "DUPLICATE_APPOINTMENT_UPDATE")) {
         return "Bu işlem zaten alındı. Lütfen kısa bir süre bekleyin.";
       }
       return "Randevu güncellenemedi.";
