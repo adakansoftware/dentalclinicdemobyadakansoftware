@@ -92,12 +92,14 @@ export async function createAppointmentRecord(input: CreateAppointmentRecordInpu
         patientNote: input.patientNote,
         patientLanguage: input.patientLanguage,
         status: "PENDING",
+        history: { create: { actor: "PATIENT", nextStatus: "PENDING" } },
       },
     });
   });
 }
 
 export interface UpdateAppointmentStatusRecordInput {
+  adminId: string;
   id: string;
   status: "PENDING" | "CONFIRMED" | "CANCELLED" | "COMPLETED";
   adminNote?: string;
@@ -135,7 +137,15 @@ export async function updateAppointmentStatusRecord(input: UpdateAppointmentStat
     });
     if (!result.count) throw new BackendError("APPOINTMENT_STATUS_CONFLICT");
     const updatedAppointment = await tx.appointment.findUniqueOrThrow({ where: { id: input.id } });
-    if (changed) await enqueueStatusSms(tx, updatedAppointment, settings);
+    if (changed) {
+      await tx.appointmentHistory.create({
+        data: {
+          appointmentId: input.id, previousStatus: appointment.status, nextStatus: input.status,
+          actor: "ADMIN", adminId: input.adminId,
+        },
+      });
+      await enqueueStatusSms(tx, updatedAppointment, settings);
+    }
     return { previousAppointment: appointment, updatedAppointment };
   });
 }
@@ -202,6 +212,12 @@ export async function cancelAppointmentByPhoneRecord(input: CancelAppointmentByP
     });
     if (!result.count) throw new BackendError("APPOINTMENT_CANCEL_CONFLICT");
     const cancelled = await tx.appointment.findUniqueOrThrow({ where: { id: appointment.id } });
+    await tx.appointmentHistory.create({
+      data: {
+        appointmentId: appointment.id, previousStatus: appointment.status,
+        nextStatus: "CANCELLED", actor: "PATIENT",
+      },
+    });
     await enqueueStatusSms(tx, cancelled, settings);
     return cancelled;
   });

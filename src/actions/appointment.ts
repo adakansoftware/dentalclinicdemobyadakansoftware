@@ -172,7 +172,7 @@ export async function updateAppointmentStatusAction(_prev: ActionResult, formDat
         throw new Error("DUPLICATE_APPOINTMENT_UPDATE");
       }
       const { previousAppointment, updatedAppointment } = await updateAppointmentStatusRecord({
-        id, status, adminNote,
+        id, status, adminNote, adminId,
       });
       if (previousAppointment.status !== updatedAppointment.status) {
         void kickSmsOutboxProcessing().catch(() => undefined);

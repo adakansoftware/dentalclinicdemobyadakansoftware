@@ -12,10 +12,10 @@ async function main() {
   process.env.SMS_ENABLED = "false";
   process.env.SESSION_SECRET = randomUUID();
   const { prisma } = await import("../src/lib/prisma");
-  const { createAppointmentRecord } = await import("../src/lib/appointment-service");
+  const { createAppointmentRecord, updateAppointmentStatusRecord, cancelAppointmentByPhoneRecord } = await import("../src/lib/appointment-service");
   const id = randomUUID();
   const date = getTomorrowDateInTurkey();
-  const patient = { patientName: "Test", patientPhone: "00000000000", patientEmail: "",
+  const patient = { patientName: id, patientPhone: "05551112233", patientEmail: "",
     patientLanguage: "TR" as const, patientNote: "", serviceId: id, specialistId: id };
   try {
     const labels = { id, slug: id, nameTr: "Test", nameEn: "Test" };
@@ -42,7 +42,25 @@ async function main() {
     });
     await assert.rejects(insert("09:45", "10:15"), /appointment_active_no_overlap/);
     await insert(row.endTime, "11:00");
-    await prisma.appointment.update({ where: { id: row.id }, data: { status: "CANCELLED" } });
+    await updateAppointmentStatusRecord({ id: row.id, status: "CONFIRMED", adminId: "test-admin" });
+    await updateAppointmentStatusRecord({ id: row.id, status: "CONFIRMED", adminId: "test-admin", adminNote: "test" });
+    await updateAppointmentStatusRecord({ id: row.id, status: "CANCELLED", adminId: "test-admin" });
+    const history = await prisma.appointmentHistory.findMany({
+      where: { appointmentId: row.id }, orderBy: { id: "asc" },
+      select: { previousStatus: true, nextStatus: true, actor: true, adminId: true },
+    });
+    assert.deepEqual(history, [
+      { previousStatus: null, nextStatus: "PENDING", actor: "PATIENT", adminId: null },
+      { previousStatus: "PENDING", nextStatus: "CONFIRMED", actor: "ADMIN", adminId: "test-admin" },
+      { previousStatus: "CONFIRMED", nextStatus: "CANCELLED", actor: "ADMIN", adminId: "test-admin" },
+    ]);
+    const other = await book("13:00", "14:00");
+    await prisma.appointment.update({ where: { id: other.id }, data: { patientName: "another" } });
+    const cancelled = await cancelAppointmentByPhoneRecord({ ...patient, date });
+    assert.equal(cancelled?.startTime, row.endTime);
+    assert.equal(await prisma.appointmentHistory.count({
+      where: { appointmentId: cancelled?.id, actor: "PATIENT", nextStatus: "CANCELLED" },
+    }), 1);
     await book(row.startTime, row.endTime);
     console.log("50 concurrent requests: 1 accepted, 49 conflicts. DB overlap, adjacency and cancellation passed.");
   } finally {

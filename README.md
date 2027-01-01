@@ -66,7 +66,7 @@ npm run db:seed
 
 ### 4. Upgrade an existing database
 
-For a fresh empty database, both migrations run with the command above.
+For a fresh empty database, all migrations run with the command above.
 Use the seed only in a disposable development database.
 
 For installations created with `db push`, first back up and restore to staging.
@@ -83,6 +83,10 @@ Run `npm run db:migrate` then `npx prisma migrate status`. Confirm the health
 check sees both active appointment indexes. The migration does not resize
 historical bookings. Review visits whose stored length differs from the service
 duration before confirming them.
+
+Migration 0003 adds status history for new application writes. Deploy it before
+upgrading the application. It does not reconstruct earlier events. Changes
+share the booking transaction and are deleted with the parent appointment.
 
 ### 5. Run locally
 
@@ -180,7 +184,7 @@ Use this order for a real release:
 2. Confirm `NEXT_PUBLIC_APP_URL` and canonical domain are correct.
 3. Follow the migration procedure in section 4.
 4. Provision the clinic administrator separately from demo data.
-5. Verify both migrations are applied.
+5. Verify all migrations are applied.
 6. Deploy to Vercel.
 7. Verify `/api/health` returns `ok` or expected `warn` state.
 8. Verify `/api/slots` returns `X-Slots-Cache`.

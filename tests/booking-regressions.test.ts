@@ -55,7 +55,7 @@ describe("booking integrity", () => {
     const updatedAt = new Date();
     db.appointment.findUnique.mockResolvedValue({ id: "a", specialistId: "doctor", status: "CONFIRMED", updatedAt });
     db.appointment.updateMany.mockResolvedValue({ count: 0 });
-    await expect(updateAppointmentStatusRecord({ id: "a", status: "CANCELLED" }))
+    await expect(updateAppointmentStatusRecord({ id: "a", status: "CANCELLED", adminId: "test" }))
       .rejects.toMatchObject({ code: "APPOINTMENT_STATUS_CONFLICT" });
     expect(db.appointment.updateMany.mock.calls[0][0].where).toEqual({ id: "a", status: "CONFIRMED", updatedAt });
     expect(db.appointment.findUniqueOrThrow).not.toHaveBeenCalled();
