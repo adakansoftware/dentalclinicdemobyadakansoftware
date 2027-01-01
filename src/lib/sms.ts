@@ -1,3 +1,4 @@
+import { normalizePatientPhone } from "@/lib/patient-phone";
 import type { Appointment, Prisma } from "@prisma/client";
 import { dateToIsoDate, getTomorrowDateInTurkey } from "@/lib/date";
 import { prisma } from "@/lib/prisma";
@@ -76,29 +77,29 @@ export function buildCancellationMessage(
 
 export async function sendNetgsm(phone: string, message: string): Promise<string> {
   const env = getEnv();
-  const username = env.NETGSM_USERNAME ?? "";
-  const password = env.NETGSM_PASSWORD ?? "";
-  const header = env.NETGSM_HEADER ?? "KLINIK";
-
-  const cleanPhone = phone.replace(/\D/g, "").replace(/^0/, "90").replace(/^90/, "90");
-
-  const url = new URL("https://api.netgsm.com.tr/sms/send/get/");
-  url.searchParams.set("usercode", username);
-  url.searchParams.set("password", password);
-  url.searchParams.set("gsmno", cleanPhone);
-  url.searchParams.set("message", message);
-  url.searchParams.set("msgheader", header);
-
-  const response = await fetch(url.toString(), { cache: "no-store", signal: AbortSignal.timeout(10000) });
-  const text = await response.text();
-  const parts = text.trim().split(" ");
-  const code = parts[0];
-
-  if (code === "00" || code === "01" || code === "02") {
-    return parts[1] ?? "sent";
+  if (!SMS_ENABLED || !env.NETGSM_USERNAME || !env.NETGSM_PASSWORD || !env.NETGSM_HEADER) {
+    throw new Error("SMS provider unavailable");
   }
-
-  throw new Error(`Netgsm error: ${text}`);
+  const authorization = Buffer.from(env.NETGSM_USERNAME + ":" + env.NETGSM_PASSWORD).toString("base64");
+  const response = await fetch("https://api.netgsm.com.tr/sms/rest/v2/send", {
+    method: "POST",
+    redirect: "error",
+    cache: "no-store",
+    signal: AbortSignal.timeout(10_000),
+    headers: { Authorization: "Basic " + authorization, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      msgheader: env.NETGSM_HEADER,
+      messages: [{ no: normalizePatientPhone(phone), msg: message }],
+      encoding: "TR",
+    }),
+  });
+  if (!response.ok) throw new Error("SMS provider HTTP " + response.status);
+  const result: { code?: unknown; jobid?: unknown } = await response.json();
+  if (result.code !== "00" || !["string", "number"].includes(typeof result.jobid) ||
+      !String(result.jobid).trim()) {
+    throw new Error("SMS provider did not acknowledge the message");
+  }
+  return String(result.jobid);
 }
 
 const smsOutboxRuntime = globalThis as typeof globalThis & {

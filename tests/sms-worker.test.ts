@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { processSmsOutbox } from "@/lib/sms";
+import { processSmsOutbox, sendNetgsm } from "@/lib/sms";
 
 const db = vi.hoisted(() => ({
   smsLog: { findMany: vi.fn(), updateMany: vi.fn() },
@@ -7,7 +7,7 @@ const db = vi.hoisted(() => ({
   $transaction: vi.fn(),
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: db }));
-vi.mock("@/lib/env", () => ({ getEnv: () => ({ SMS_ENABLED: "true" }) }));
+vi.mock("@/lib/env", () => ({ getEnv: () => ({ SMS_ENABLED: "true", NETGSM_USERNAME: "demo", NETGSM_PASSWORD: "test-secret", NETGSM_HEADER: "TEST" }) }));
 vi.mock("@/lib/observability", () => ({ logEvent: vi.fn() }));
 
 const fetchMock = vi.fn();
@@ -42,8 +42,24 @@ test("losing a claim or observing a cancellation prevents dispatch", async () =>
 });
 
 test("a database error after provider acceptance is not a provider rejection", async () => {
-  fetchMock.mockResolvedValue({ text: async () => "00 accepted" });
+  fetchMock.mockResolvedValue({ ok: true, json: async () => ({ code: "00", jobid: "accepted" }) });
   db.$transaction.mockRejectedValue(new Error("commit failed"));
   await expect(processSmsOutbox()).rejects.toThrow("commit failed");
   expect(db.smsLog.updateMany).toHaveBeenCalledTimes(1);
+});
+
+test("the provider receives credentials and SMS content outside the URL", async () => {
+  fetchMock.mockResolvedValue({ ok: true, json: async () => ({ code: "00", jobid: 123 }) });
+  expect(await sendNetgsm("05551112233", "private")).toBe("123");
+  const [url, options] = fetchMock.mock.calls[0];
+  expect(url).toBe("https://api.netgsm.com.tr/sms/rest/v2/send");
+  expect(options.method).toBe("POST");
+  expect(options.redirect).toBe("error");
+  expect(options.headers.Authorization).toMatch(/^Basic /);
+  expect(JSON.parse(options.body).messages).toEqual([{ no: "905551112233", msg: "private" }]);
+});
+
+test("an invalid provider acknowledgment cannot mark a message sent", async () => {
+  fetchMock.mockResolvedValue({ ok: true, json: async () => ({ code: "00" }) });
+  await expect(sendNetgsm("05551112233", "private")).rejects.toThrow("acknowledge");
 });
