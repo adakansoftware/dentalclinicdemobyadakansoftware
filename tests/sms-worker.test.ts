@@ -25,9 +25,9 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals(); });
 
 test("a failed third attempt is terminal and does not store provider errors", async () => {
-  fetchMock.mockRejectedValue(new Error("private"));
+  fetchMock.mockResolvedValue({ ok: true, json: async () => ({ code: "30", description: "private" }) });
   expect((await processSmsOutbox()).failed).toBe(1);
-  const [claim, result] = db.smsLog.updateMany.mock.calls;
+  const [, claim, result] = db.smsLog.updateMany.mock.calls;
   expect(result[0].where.providerRef).toBe(claim[0].data.providerRef);
   expect(result[0].data.providerRef).toBe("exhausted");
   expect(result[0].data.errorMessage).not.toContain("private");
@@ -45,7 +45,8 @@ test("a database error after provider acceptance is not a provider rejection", a
   fetchMock.mockResolvedValue({ ok: true, json: async () => ({ code: "00", jobid: "accepted" }) });
   db.$transaction.mockRejectedValue(new Error("commit failed"));
   await expect(processSmsOutbox()).rejects.toThrow("commit failed");
-  expect(db.smsLog.updateMany).toHaveBeenCalledTimes(1);
+  expect(db.smsLog.updateMany).toHaveBeenCalledTimes(2);
+  expect(db.smsLog.updateMany.mock.calls[1][0].data.providerRef).toMatch(/^dispatching:/);
 });
 
 test("the provider receives credentials and SMS content outside the URL", async () => {
@@ -75,4 +76,24 @@ test("a page of deferred retries does not hide a ready message with the same tim
   expect((await processSmsOutbox(1)).sent).toBe(1);
   expect(db.smsLog.findMany.mock.calls[1][0].where.OR[1]).toEqual({ createdAt, id: { gt: "23" } });
   expect(fetchMock).toHaveBeenCalledTimes(1);
+});
+
+test("a timeout needs receipt reconciliation instead of automatic retries", async () => {
+  fetchMock.mockRejectedValue(new Error("timeout"));
+  expect((await processSmsOutbox()).failed).toBe(1);
+  expect(db.smsLog.updateMany.mock.calls[2][0].data.providerRef).toBe("review");
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+});
+
+test("an abandoned provider handoff is quarantined without another send", async () => {
+  db.smsLog.findMany.mockResolvedValue([{ id: "a", status: "PENDING", providerRef: "dispatching:1" }]);
+  expect((await processSmsOutbox()).failed).toBe(1);
+  expect(db.smsLog.updateMany.mock.calls[0][0].data.providerRef).toBe("review");
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
+test("invalidating a message between claim and handoff stops delivery", async () => {
+  db.smsLog.updateMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 });
+  expect((await processSmsOutbox()).skipped).toBe(1);
+  expect(fetchMock).not.toHaveBeenCalled();
 });

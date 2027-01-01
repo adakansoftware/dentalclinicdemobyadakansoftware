@@ -75,6 +75,8 @@ export function buildCancellationMessage(
   return `Sayin ${patientName}, ${clinicName} kliniginde ${date} tarihinde saat ${time}'deki randevunuz iptal edilmistir. Bilgi: ${phone}`;
 }
 
+class ProviderRejection extends Error {}
+
 export async function sendNetgsm(phone: string, message: string): Promise<string> {
   const env = getEnv();
   if (!SMS_ENABLED || !env.NETGSM_USERNAME || !env.NETGSM_PASSWORD || !env.NETGSM_HEADER) {
@@ -95,6 +97,9 @@ export async function sendNetgsm(phone: string, message: string): Promise<string
   });
   if (!response.ok) throw new Error("SMS provider HTTP " + response.status);
   const result: { code?: unknown; jobid?: unknown } = await response.json();
+  if (typeof result.code === "string" && /^\d{2}$/.test(result.code) && result.code !== "00" && !result.jobid) {
+    throw new ProviderRejection("SMS provider rejected the message");
+  }
   if (result.code !== "00" || !["string", "number"].includes(typeof result.jobid) ||
       !String(result.jobid).trim()) {
     throw new Error("SMS provider did not acknowledge the message");
@@ -145,6 +150,9 @@ export function getSmsRetryState(providerRef: string | null | undefined): SmsRet
 }
 
 function shouldRetrySmsLog(providerRef: string | null | undefined, now = Date.now()) {
+  if (providerRef?.startsWith("dispatching:")) {
+    return now - Number(providerRef.slice("dispatching:".length)) >= SMS_PROCESSING_LEASE_MS;
+  }
   const state = getSmsRetryState(providerRef);
 
   if (state.kind === "processing") {
@@ -182,6 +190,10 @@ async function finalizeSmsLogSuccess(
   log: { id: string; type: string; appointmentId: string }, marker: string, providerRef: string
 ) {
   await prisma.$transaction(async tx => {
+    // Keep the same lock order as appointment updates: appointment, then its SMS.
+    if (log.type === "REMINDER") {
+      await tx.$queryRaw`SELECT id FROM "Appointment" WHERE id = ${log.appointmentId} FOR UPDATE`;
+    }
     const saved = await tx.smsLog.updateMany({
       where: { id: log.id, providerRef: marker },
       data: { status: "SENT", providerRef, errorMessage: "" },
@@ -195,14 +207,13 @@ async function finalizeSmsLogSuccess(
   });
 }
 
-async function finalizeSmsLogFailure(id: string, marker: string) {
-  const attempts = getSmsRetryState(marker).attempts + 1;
+async function finalizeSmsLogFailure(id: string, marker: string, attempts: number, rejected: boolean) {
   await prisma.smsLog.updateMany({
     where: { id, providerRef: marker },
     data: {
       status: "FAILED",
-      errorMessage: "SMS provider request failed",
-      providerRef: attempts >= SMS_MAX_RETRY_ATTEMPTS ? "exhausted" : buildRetryMarker(attempts),
+      errorMessage: rejected ? "SMS rejected" : "Delivery uncertain; verify provider receipt",
+      providerRef: !rejected ? "review" : attempts >= SMS_MAX_RETRY_ATTEMPTS ? "exhausted" : buildRetryMarker(attempts),
     },
   });
 }
@@ -216,7 +227,7 @@ export async function enqueueStatusSms(
   // restores the same status before the worker wakes up.
   await tx.smsLog.updateMany({
     where: { appointmentId: appointment.id, status: { in: ["PENDING", "FAILED"] },
-      providerRef: { notIn: ["exhausted", "obsolete"] } },
+      providerRef: { notIn: ["exhausted", "obsolete", "review"] } },
     data: { status: "FAILED", providerRef: "obsolete", errorMessage: "Appointment changed" },
   });
   if (!SMS_ENABLED || !["CONFIRMED", "CANCELLED"].includes(appointment.status)) return;
@@ -260,7 +271,7 @@ async function runnableMessages(limit: number) {
     const page: SmsLog[] = await prisma.smsLog.findMany({
       where: {
         status: { in: ["PENDING", "FAILED"] },
-        providerRef: { notIn: ["exhausted", "obsolete"] },
+        providerRef: { notIn: ["exhausted", "obsolete", "review"] },
         createdAt: { lte: new Date(now) },
         ...(after ? { OR: [
           { createdAt: { gt: after.createdAt } },
@@ -292,6 +303,12 @@ export async function processSmsOutbox(limit = 10): Promise<SmsOutboxResult> {
 
   if (!SMS_ENABLED || limit <= 0) return result;
   for (const log of await runnableMessages(limit)) {
+    // If a worker stopped after handing off to the provider, never auto-resend.
+    if (log.providerRef.startsWith("dispatching:")) {
+      await finalizeSmsLogFailure(log.id, log.providerRef, 0, false);
+      result.failed++;
+      continue;
+    }
     const claimMarker = await claimSmsLog(
       {
         id: log.id,
@@ -325,20 +342,30 @@ export async function processSmsOutbox(limit = 10): Promise<SmsOutboxResult> {
       continue;
     }
 
+    const dispatch = "dispatching:" + Date.now();
+    const reserved = await prisma.smsLog.updateMany({
+      where: { id: log.id, providerRef: claimMarker },
+      data: { providerRef: dispatch },
+    });
+    if (!reserved.count) {
+      result.skipped++;
+      continue;
+    }
     let ref: string;
     try {
       ref = await sendNetgsm(log.phone, log.message);
-    } catch {
-      await finalizeSmsLogFailure(log.id, claimMarker);
+    } catch (error) {
+      const rejected = error instanceof ProviderRejection;
+      await finalizeSmsLogFailure(log.id, dispatch, getSmsRetryState(claimMarker).attempts + 1, rejected);
       logEvent({
-        level: "error", event: "sms_send_failed", route: "lib:sms",
+        level: "error", event: rejected ? "sms_send_failed" : "sms_delivery_uncertain", route: "lib:sms",
         meta: { appointmentId: log.appointmentId, type: log.type },
       });
       result.failed++;
       continue;
     }
     // Storage failures are not provider rejections.
-    await finalizeSmsLogSuccess(log, claimMarker, ref);
+    await finalizeSmsLogSuccess(log, dispatch, ref);
     result.sent++;
   }
 
