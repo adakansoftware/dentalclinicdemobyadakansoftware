@@ -60,22 +60,29 @@ NEXT_PUBLIC_TURNSTILE_SITE_KEY=...
 
 ```bash
 npm run db:generate
-npm run db:push
+npm run db:migrate
 npm run db:seed
 ```
 
-### 4. Apply database hardening
+### 4. Upgrade an existing database
 
-This step is important for production-quality slot protection:
+For a fresh empty database, both migrations run with the command above.
+Use the seed only in a disposable development database.
 
-```bash
-npm run db:hardening
-```
+For installations created with `db push`, first back up and restore to staging.
+Compare tables, column types, foreign keys and enums with
+`prisma/migrations/0001_baseline/migration.sql`. Only on a matching database
+without migration history, register the existing baseline once with
+`npx prisma migrate resolve --applied 0001_baseline`. Never mark the second
+migration as applied manually. Review active overlaps and invalid time strings
+before deployment. The exclusion constraint needs btree_gist and a table lock.
+Schedule a maintenance window. If a conflict exists, resolve the underlying
+booking with the clinic before retrying. Do not delete records automatically.
 
-This adds:
-
-- Partial unique index for active appointment slot collisions
-- Lookup indexes for appointment queries
+Run `npm run db:migrate` then `npx prisma migrate status`. Confirm the health
+check sees both active appointment indexes. The migration does not resize
+historical bookings. Review visits whose stored length differs from the service
+duration before confirming them.
 
 ### 5. Run locally
 
@@ -83,7 +90,30 @@ This adds:
 npm run dev
 ```
 
+## Patient verification and reminders
+
+Lookup and cancellation require SMS_ENABLED=true, NetGSM credentials and a
+canonical HTTPS NEXT_PUBLIC_SITE_URL or NEXT_PUBLIC_APP_URL. The recipient
+opens the link, then resubmits the same form on that page within five minutes.
+One link covers one operation, name and number, plus the date for cancellation.
+Only Turkish mobile numbers can use this flow. If unavailable, contact the
+clinic. Each request can incur an additional SMS charge. Links are sensitive.
+Keep request URLs and provider credentials out of proxy logs.
+
+Configure CRON_SECRET and a host capable of five-minute schedules.
+The SMS worker runs every five minutes. Reminders are checked at 09:00,
+13:00, 17:00 and 20:00 Istanbul time. Monitor exhausted messages and reconcile
+provider receipts after timeouts before any manual resend.
+
 ## Validation Commands
+
+Use an isolated PostgreSQL database for all checks. Export TEST_DATABASE_URL
+with a local URL such as postgresql://clinic_test:PASSWORD@127.0.0.1:5432/clinic_test
+without query parameters. Point DATABASE_URL and DIRECT_URL at the same test
+database before migrations, seed and build. Set SMS_ENABLED=false and use
+test-only credentials. Run `npm run test:booking` for 50 concurrent requests.
+The smoke suite needs a seeded specialist and a production build.
+
 
 Run these before every production deploy:
 
@@ -148,13 +178,13 @@ Use this order for a real release:
 
 1. Set all production environment variables in Vercel.
 2. Confirm `NEXT_PUBLIC_APP_URL` and canonical domain are correct.
-3. Run `npm run db:push` against the production database.
-4. Run `npm run db:seed` only if demo data is intended.
-5. Run `npm run db:hardening`.
+3. Follow the migration procedure in section 4.
+4. Provision the clinic administrator separately from demo data.
+5. Verify both migrations are applied.
 6. Deploy to Vercel.
 7. Verify `/api/health` returns `ok` or expected `warn` state.
 8. Verify `/api/slots` returns `X-Slots-Cache`.
-9. Run smoke tests against the deployed app if you have production-safe test data.
+9. Run the isolated smoke suite before releasing.
 10. Check admin login, booking flow, appointment lookup, and cancellation manually once.
 
 ## Security Operations

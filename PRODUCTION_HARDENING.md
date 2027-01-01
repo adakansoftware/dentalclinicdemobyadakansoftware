@@ -7,8 +7,9 @@ This runbook is the minimum production checklist for this repository after the b
 Apply schema changes before traffic goes live:
 
 ```bash
-npm run db:push
-npm run db:hardening
+# Existing db push installations must follow README section 4 first.
+npm run db:migrate
+npx prisma migrate status
 ```
 
 ## 2. Required secrets
