@@ -119,6 +119,9 @@ without query parameters. Point DATABASE_URL and DIRECT_URL at the same test
 database before migrations, seed and build. Set SMS_ENABLED=false and use
 test-only credentials. Run `npm run test:booking` for 50 concurrent requests.
 The smoke suite needs a seeded specialist and a production build.
+For SMS concurrency checks use a separate migrated local database named
+`clinic_sms_test` with an empty SmsLog. Set TEST_DATABASE_URL to that database
+and run `npm run test:sms`. The test replaces fetch before importing the SMS provider.
 
 
 Run these before every production deploy:

@@ -272,7 +272,7 @@ async function runnableMessages(limit: number) {
       where: {
         status: { in: ["PENDING", "FAILED"] },
         providerRef: { notIn: ["exhausted", "obsolete", "review"] },
-        createdAt: { lte: new Date(now) },
+        // createdAt is a database timestamp, not a scheduled delivery time.
         ...(after ? { OR: [
           { createdAt: { gt: after.createdAt } },
           { createdAt: after.createdAt, id: { gt: after.id } },
