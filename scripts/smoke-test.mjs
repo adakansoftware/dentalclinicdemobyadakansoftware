@@ -153,6 +153,10 @@ async function main() {
 
   try {
     await waitForServer(`http://127.0.0.1:${port}`);
+    if (process.argv.includes("--browser")) {
+      const { testBookingBrowser } = await import("./booking-browser.mjs");
+      await testBookingBrowser(prisma, `http://127.0.0.1:${port}`);
+    }
 
     const routes = ["/", "/about", "/services", "/appointment", "/en", "/en/appointment", "/admin/login", "/robots.txt", "/sitemap.xml"];
     for (const route of routes) {
