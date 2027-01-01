@@ -1,9 +1,22 @@
 const TURKEY_TIME_ZONE = "Europe/Istanbul";
 const TURKEY_UTC_OFFSET_MINUTES = 3 * 60;
 
+export function isCalendarDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(value + "T00:00:00Z");
+  return Number.isFinite(date.getTime()) && dateToIsoDate(date) === value;
+}
+
+export function isBookingDate(value: string, now = new Date()): boolean {
+  const today = getTodayDateInTurkey(now);
+  const last = dateOnlyToDbDate(today);
+  last.setUTCDate(last.getUTCDate() + 180);
+  return isCalendarDate(value) && value >= today && value <= dateToIsoDate(last);
+}
+
 function parseDateParts(dateStr: string) {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr);
-  if (!match) {
+  if (!match || !isCalendarDate(dateStr)) {
     throw new Error(`Invalid date string: ${dateStr}`);
   }
 

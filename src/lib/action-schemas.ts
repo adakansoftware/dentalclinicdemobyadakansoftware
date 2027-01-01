@@ -1,3 +1,4 @@
+import { isCalendarDate } from "@/lib/date";
 import { z } from "zod";
 import { sanitizeEmailInput, sanitizePhoneInput, sanitizeTextInput, sanitizeTextareaInput } from "@/lib/input";
 
@@ -10,9 +11,9 @@ export const createAppointmentSchema = z
   .object({
     serviceId: z.string().min(1, "Hizmet secimi gerekli"),
     specialistId: z.string().min(1, "Uzman secimi gerekli"),
-    date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Gecerli tarih girin"),
-    startTime: z.string().regex(/^\d{2}:\d{2}$/, "Gecerli saat girin"),
-    endTime: z.string().regex(/^\d{2}:\d{2}$/, "Gecerli bitis saati girin"),
+    date: z.string().refine(isCalendarDate, "Gecerli tarih girin"),
+    startTime: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/, "Gecerli saat girin"),
+    endTime: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/, "Gecerli bitis saati girin"),
     patientName: z.string().trim().min(2, "Ad soyad en az 2 karakter olmali").max(120),
     patientPhone: z.string().trim().min(10, "Gecerli telefon numarasi girin").max(30).regex(/^[\d\s\+\-\(\)]+$/),
     patientEmail: z.string().trim().email().or(z.literal("")),
@@ -27,7 +28,7 @@ export const createAppointmentSchema = z
 export const cancelAppointmentSchema = z.object({
   patientName: z.string().trim().min(2, "Ad soyad en az 2 karakter olmali").max(120),
   patientPhone: z.string().trim().min(10, "Gecerli telefon numarasi girin").max(30).regex(/^[\d\s\+\-\(\)]+$/),
-  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Gecerli tarih girin"),
+  date: z.string().refine(isCalendarDate, "Gecerli tarih girin"),
   patientLanguage: z.enum(["TR", "EN"]).default("TR"),
 });
 

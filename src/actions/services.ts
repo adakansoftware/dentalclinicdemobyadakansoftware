@@ -18,7 +18,7 @@ const serviceSchema = z.object({
   descriptionTr: z.string().min(10, "Turkce aciklama gerekli"),
   descriptionEn: z.string().min(10, "Ingilizce aciklama gerekli"),
   iconName: z.string().default("tooth"),
-  durationMinutes: z.coerce.number().min(15).max(480),
+  durationMinutes: z.coerce.number().int().min(15).max(480),
   order: z.coerce.number().default(0),
   isActive: z.coerce.boolean().default(true),
   imageUrl: z.string().trim().refine(isValidAssetInput, IMAGE_INPUT_SCHEMA_MESSAGE).optional().or(z.literal("")),
