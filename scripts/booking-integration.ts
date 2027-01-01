@@ -1,0 +1,51 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { dateOnlyToDbDate, getDayOfWeekFromDate, getTomorrowDateInTurkey } from "../src/lib/date";
+
+async function main() {
+  const url = new URL(process.env.TEST_DATABASE_URL ?? "");
+  assert.equal(url.hostname, "127.0.0.1");
+  assert.equal(url.username, "clinic_test");
+  assert.equal(url.protocol, "postgresql:");
+  assert.equal(url.search, "");
+  process.env.DATABASE_URL = process.env.DIRECT_URL = url.href;
+  process.env.SMS_ENABLED = "false";
+  process.env.SESSION_SECRET = randomUUID();
+  const { prisma } = await import("../src/lib/prisma");
+  const { createAppointmentRecord } = await import("../src/lib/appointment-service");
+  const id = randomUUID();
+  const date = getTomorrowDateInTurkey();
+  const patient = { patientName: "Test", patientPhone: "00000000000", patientEmail: "",
+    patientLanguage: "TR" as const, patientNote: "", serviceId: id, specialistId: id };
+  try {
+    const labels = { id, slug: id, nameTr: "Test", nameEn: "Test" };
+    await prisma.service.create({ data: { ...labels, durationMinutes: 60, descriptionTr: "",
+      descriptionEn: "", shortDescTr: "", shortDescEn: "" } });
+    await prisma.specialist.create({ data: { ...labels, titleTr: "", titleEn: "", biographyEn: "",
+      biographyTr: "", specialistServices: { create: { serviceId: id } },
+      workingHours: { create: { dayOfWeek: getDayOfWeekFromDate(date), startTime: "08:00", endTime: "17:00" } } } });
+    const book = (startTime: string, endTime: string) =>
+      createAppointmentRecord({ ...patient, date, startTime, endTime });
+    const attempts = await Promise.allSettled(Array.from({ length: 50 }, (_, i) =>
+      i % 2 ? book("09:00", "10:00") : book("09:30", "10:30")));
+    const winners = attempts.filter(r => r.status === "fulfilled");
+    for (const r of attempts) if (r.status === "rejected") assert.equal(r.reason.code, "SLOT_UNAVAILABLE");
+    assert.equal(winners.length, 1);
+    const row = winners[0].value;
+    const insert = (startTime: string, endTime: string) => prisma.appointment.create({
+      data: { ...patient, date: dateOnlyToDbDate(date), startTime, endTime },
+    });
+    await assert.rejects(insert("09:45", "10:15"), /appointment_active_no_overlap/);
+    await insert(row.endTime, "11:00");
+    await prisma.appointment.update({ where: { id: row.id }, data: { status: "CANCELLED" } });
+    await book(row.startTime, row.endTime);
+    console.log("50 concurrent requests: 1 accepted, 49 conflicts. DB overlap, adjacency and cancellation passed.");
+  } finally {
+    await prisma.appointment.deleteMany({ where: { specialistId: id } });
+    await prisma.specialist.deleteMany({ where: { id } });
+    await prisma.service.deleteMany({ where: { id } });
+    await prisma.$disconnect();
+  }
+}
+
+main().catch(error => { console.error(error); process.exitCode = 1; });
