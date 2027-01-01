@@ -11,6 +11,7 @@ export interface HealthSummary {
 
 export function buildHealthSummary(options: {
   databaseOk: boolean;
+  historyReady: boolean;
   envIssues: string[];
   smsEnabled: boolean;
   hasCanonicalUrl: boolean;
@@ -23,6 +24,13 @@ export function buildHealthSummary(options: {
       key: "database",
       ok: options.databaseOk,
       detail: options.databaseOk ? "Database connection is healthy." : "Database connection failed.",
+    },
+    {
+      key: "appointment_history",
+      ok: options.historyReady,
+      detail: options.historyReady
+        ? "Appointment history is writable."
+        : "Check migration 0003 and history table and sequence permissions.",
     },
     {
       key: "environment",
@@ -59,7 +67,7 @@ export function buildHealthSummary(options: {
     },
   ];
 
-  const hasError = checks.some((check) => check.key === "database" && !check.ok);
+  const hasError = !options.databaseOk || !options.historyReady;
   const hasWarning = checks.some((check) => !check.ok) || options.envIssues.length > 0;
 
   return {

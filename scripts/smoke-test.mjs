@@ -177,7 +177,9 @@ async function main() {
     // request carries no HEALTHCHECK_SECRET bearer token.
     if (process.env.HEALTHCHECK_SECRET) {
       assert(health.status === 200, `/api/health expected 200, got ${health.status}`);
-      assert(health.text.includes('"ok":true'), "/api/health did not report ok");
+      const summary = JSON.parse(health.text);
+      assert(summary.ok && summary.checks.some(check => check.key === "appointment_history" && check.ok),
+        "Appointment history is not ready");
     } else {
       assert(health.status === 404, `/api/health expected 404, got ${health.status}`);
     }

@@ -90,13 +90,19 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   }
 
   try {
-    const [_, hardeningRows] = await runWithCircuitBreaker(
+    const [schemaRows, hardeningRows] = await runWithCircuitBreaker(
       "health-route",
       { failureThreshold: 3, cooldownMs: 30_000, halfOpenMaxConcurrent: 1 },
       () =>
         runWithTimeout(4_000, () =>
           Promise.all([
-            prisma.$queryRaw`SELECT 1`,
+            prisma.$queryRaw<Array<{ ready: boolean }>>`
+              SELECT COALESCE(
+                has_table_privilege(to_regclass('"AppointmentHistory"'), 'INSERT')
+                AND has_sequence_privilege(to_regclass('"AppointmentHistory_id_seq"'), 'USAGE'),
+                false
+              ) AS ready
+            `,
             prisma.$queryRaw<Array<{ indexname: string }>>`
               SELECT indexname
               FROM pg_indexes
@@ -116,6 +122,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     const turnstileConfigured = Boolean(env.TURNSTILE_SECRET_KEY && env.NEXT_PUBLIC_TURNSTILE_SITE_KEY);
     const cronConfigured = Boolean(env.CRON_SECRET);
     const smsEnabled = env.SMS_ENABLED === "true";
+    const historyReady = schemaRows[0]?.ready === true;
     const dbHardeningConfigured = hardeningRows.length === 2;
     const resilience = getResilienceSnapshot();
     const resilienceSummary = {
@@ -124,6 +131,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     };
     const summary = buildHealthSummary({
       databaseOk: true,
+      historyReady,
       envIssues,
       smsEnabled,
       hasCanonicalUrl,
@@ -133,7 +141,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     });
 
     logEvent({
-      event: "health_check_ok",
+      event: historyReady ? "health_check_ok" : "booking_schema_unavailable",
+      level: historyReady ? "info" : "error",
       requestId,
       route: "/api/health",
       meta: {
@@ -154,8 +163,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       "Server-Timing": `app;dur=${durationMs}`,
       "X-Health-Status": summary.status,
     });
-    return res.status(200).json({
-      ok: true,
+    return res.status(historyReady ? 200 : 503).json({
+      ok: historyReady,
       database: "up",
       status: summary.status,
       checks: summary.checks,
@@ -175,6 +184,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     const durationMs = getDurationMs(startedAt);
     const summary = buildHealthSummary({
       databaseOk: false,
+      historyReady: false,
       envIssues: [],
       smsEnabled: false,
       hasCanonicalUrl: false,

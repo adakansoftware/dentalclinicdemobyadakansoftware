@@ -247,6 +247,7 @@ test("BackendError helpers preserve typed backend error codes", () => {
 test("buildHealthSummary returns warn when configuration is incomplete", () => {
   const summary = buildHealthSummary({
     databaseOk: true,
+    historyReady: true,
     envIssues: ["Canonical URL missing"],
     smsEnabled: false,
     hasCanonicalUrl: false,
@@ -264,6 +265,7 @@ test("buildHealthSummary returns warn when configuration is incomplete", () => {
 test("buildHealthSummary returns error when database is down", () => {
   const summary = buildHealthSummary({
     databaseOk: false,
+    historyReady: false,
     envIssues: [],
     smsEnabled: true,
     hasCanonicalUrl: true,
@@ -513,4 +515,13 @@ test("sanitizeAssetReference rejects off-origin asset urls", () => {
       assert.equal(sanitizeAssetReference("https://evil.example/og.png"), "");
     }
   );
+});
+
+test("missing appointment history makes an accessible database unready", () => {
+  const summary = buildHealthSummary({
+    databaseOk: true, historyReady: false, envIssues: [], smsEnabled: true,
+    hasCanonicalUrl: true, turnstileConfigured: true, cronConfigured: true, dbHardeningConfigured: true,
+  });
+  assert.equal(summary.status, "error");
+  assert.deepEqual(summary.checks.filter(item => !item.ok).map(item => item.key), ["appointment_history"]);
 });
