@@ -52,7 +52,7 @@ export async function upsertWorkingHourAction(_prev: ActionResult, formData: For
         const upcoming = await tx.appointment.findMany({
           where: {
             specialistId, status: { in: ["PENDING", "CONFIRMED"] },
-            date: { gte: dateOnlyToDbDate(getTodayDateInTurkey()) },
+            date: { gte: new Date(getTodayDateInTurkey() + "T00:00:00Z") },
           },
           select: { date: true, startTime: true, endTime: true },
         });

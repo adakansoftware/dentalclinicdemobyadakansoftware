@@ -7,7 +7,7 @@ import {
   getCurrentMinutesInTurkey,
   getDayOfWeekFromDate,
   getTodayDateInTurkey,
-  getUtcRangeForTurkeyDate,
+  dateOnlyToDbDate,
 } from "@/lib/date";
 import type { TimeSlot } from "@/types";
 
@@ -63,25 +63,21 @@ export async function getAvailableSlotsFromDb(
   }) : null;
   if (serviceId && !assignment) return [];
 
-  const { startUtc, endUtc } = getUtcRangeForTurkeyDate(dateStr);
+  const dbDate = dateOnlyToDbDate(dateStr);
 
   const [blockedSlots, bookedAppointments] = await Promise.all([
     db.blockedSlot.findMany({
+      select: { startTime: true, endTime: true },
       where: {
         specialistId,
-        date: {
-          gte: startUtc,
-          lte: endUtc,
-        },
+        date: dbDate,
       },
     }),
     db.appointment.findMany({
+      select: { startTime: true, endTime: true },
       where: {
         specialistId,
-        date: {
-          gte: startUtc,
-          lte: endUtc,
-        },
+        date: dbDate,
         status: { in: ["PENDING", "CONFIRMED"] },
         ...(excludeId ? { id: { not: excludeId } } : {}),
       },

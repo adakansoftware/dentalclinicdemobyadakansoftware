@@ -1,5 +1,5 @@
 import type { AppointmentStatus, Prisma, PrismaClient } from "@prisma/client";
-import { getUtcRangeForTurkeyDate } from "./date.ts";
+import { dateOnlyToDbDate } from "./date.ts";
 
 type AppointmentConflictDb = PrismaClient | Prisma.TransactionClient;
 
@@ -22,15 +22,12 @@ export async function hasConflictingActiveAppointment(
   }
 ) {
   const { specialistId, date, startTime, endTime, excludeAppointmentId } = options;
-  const { startUtc, endUtc } = getUtcRangeForTurkeyDate(date);
+  const dbDate = dateOnlyToDbDate(date);
 
   const conflict = await db.appointment.findFirst({
     where: {
       specialistId,
-      date: {
-        gte: startUtc,
-        lte: endUtc,
-      },
+      date: dbDate,
       status: {
         in: ["PENDING", "CONFIRMED"],
       },

@@ -26,6 +26,11 @@ async function main() {
       workingHours: { create: { dayOfWeek: getDayOfWeekFromDate(date), startTime: "08:00", endTime: "17:00" } } } });
     const book = (startTime: string, endTime: string) =>
       createAppointmentRecord({ ...patient, date, startTime, endTime });
+    const yesterday = dateOnlyToDbDate(date);
+    yesterday.setUTCDate(yesterday.getUTCDate() - 1);
+    await prisma.appointment.create({
+      data: { ...patient, date: yesterday, startTime: "09:00", endTime: "11:00" },
+    });
     const attempts = await Promise.allSettled(Array.from({ length: 50 }, (_, i) =>
       i % 2 ? book("09:00", "10:00") : book("09:30", "10:30")));
     const winners = attempts.filter(r => r.status === "fulfilled");

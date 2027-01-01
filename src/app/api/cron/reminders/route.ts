@@ -10,7 +10,7 @@ import { prisma } from "@/lib/prisma";
 import { getSiteSettings } from "@/lib/settings";
 import { buildReminderMessage, processSmsOutbox, sendSms } from "@/lib/sms";
 import { getEnv } from "@/lib/env";
-import { dateToIsoDate, getTomorrowDateInTurkey, getUtcRangeForTurkeyDate } from "@/lib/date";
+import { dateToIsoDate, getTomorrowDateInTurkey, dateOnlyToDbDate } from "@/lib/date";
 import { claimDistributedLease, releaseDistributedLease } from "@/lib/distributed-security-store";
 import { getDurationMs, logEvent } from "@/lib/observability";
 import { isRequestIpAllowed, parseIpAllowlist } from "@/lib/ip-policy";
@@ -100,7 +100,7 @@ export async function GET(request: Request) {
   }
 
   const tomorrowDate = getTomorrowDateInTurkey();
-  const { startUtc: tomorrow, endUtc: tomorrowEnd } = getUtcRangeForTurkeyDate(tomorrowDate);
+  const tomorrow = getUtcRangeForTurkeyDate(tomorrowDate);
   const leaseOwner = requestId;
   const leaseKey = `cron-reminders:${tomorrowDate}`;
   const lease = await claimDistributedLease(leaseKey, 10 * 60 * 1000, leaseOwner, "cron-reminders");
@@ -135,11 +135,12 @@ export async function GET(request: Request) {
           runWithTimeout(10_000, () =>
             prisma.appointment.findMany({
               where: {
-                date: { gte: tomorrow, lte: tomorrowEnd },
+                date: tomorrow,
                 status: "CONFIRMED",
                 smsSent: false,
               },
-              include: { service: true, specialist: true },
+              select: { id: true, serviceId: true, specialistId: true, date: true, startTime: true,
+                patientPhone: true, patientName: true, patientLanguage: true },
             })
           )
         )
