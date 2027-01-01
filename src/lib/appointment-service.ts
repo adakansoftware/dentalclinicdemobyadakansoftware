@@ -3,6 +3,8 @@ import { lockSchedule } from "@/lib/appointment-conflicts";
 import { canTransitionAppointmentStatus } from "@/lib/appointment-state";
 import { getAvailableSlotsFromDb } from "@/lib/slots";
 import { compareDateStrings, dateOnlyToDbDate, dateToIsoDate, getUtcRangeForTurkeyDate } from "@/lib/date";
+import { enqueueStatusSms } from "@/lib/sms";
+import { getSiteSettings } from "@/lib/settings";
 import { BackendError } from "@/lib/backend-errors";
 import type { PublicAppointmentLookupItem } from "@/types";
 
@@ -102,6 +104,7 @@ export interface UpdateAppointmentStatusRecordInput {
 }
 
 export async function updateAppointmentStatusRecord(input: UpdateAppointmentStatusRecordInput) {
+  const settings = await getSiteSettings();
   return prisma.$transaction(async (tx) => {
     const appointment = await tx.appointment.findUnique({ where: { id: input.id } });
     if (!appointment) throw new BackendError("APPOINTMENT_NOT_FOUND");
@@ -132,6 +135,7 @@ export async function updateAppointmentStatusRecord(input: UpdateAppointmentStat
     });
     if (!result.count) throw new BackendError("APPOINTMENT_STATUS_CONFLICT");
     const updatedAppointment = await tx.appointment.findUniqueOrThrow({ where: { id: input.id } });
+    if (changed) await enqueueStatusSms(tx, updatedAppointment, settings);
     return { previousAppointment: appointment, updatedAppointment };
   });
 }
@@ -186,6 +190,7 @@ export async function cancelAppointmentByPhoneRecord(input: CancelAppointmentByP
     return null;
   }
 
+  const settings = await getSiteSettings();
   return prisma.$transaction(async (tx) => {
     await lockSchedule(tx, appointment.specialistId);
     const result = await tx.appointment.updateMany({
@@ -197,6 +202,7 @@ export async function cancelAppointmentByPhoneRecord(input: CancelAppointmentByP
     });
     if (!result.count) throw new BackendError("APPOINTMENT_CANCEL_CONFLICT");
     const cancelled = await tx.appointment.findUniqueOrThrow({ where: { id: appointment.id } });
+    await enqueueStatusSms(tx, cancelled, settings);
     return cancelled;
   });
 }

@@ -15,14 +15,13 @@ import {
 } from "@/lib/appointment-service";
 import { isBackendError } from "@/lib/backend-errors";
 import { buildActionReplayKey, claimActionReplayAsync } from "@/lib/action-replay";
-import { getTodayDateInTurkey, compareDateStrings, dateToIsoDate } from "@/lib/date";
+import { getTodayDateInTurkey, compareDateStrings } from "@/lib/date";
 import { runAdminMutation } from "@/lib/admin-mutation";
 import { logEvent } from "@/lib/observability";
 import { runPublicActionGuard } from "@/lib/public-action-guard";
 import { enforceRateLimit } from "@/lib/security";
-import { getSiteSettings } from "@/lib/settings";
 import { getAvailableSlots } from "@/lib/slots";
-import { buildCancellationMessage, buildConfirmationMessage, sendSms } from "@/lib/sms";
+import { kickSmsOutboxProcessing } from "@/lib/sms";
 import { revalidatePath } from "next/cache";
 import type { ActionResult, PublicAppointmentLookupItem, TimeSlot } from "@/types";
 
@@ -96,28 +95,6 @@ export async function createAppointmentAction(_prev: ActionResult, formData: For
       patientNote: parsed.data.patientNote ?? "",
       patientLanguage: parsed.data.patientLanguage,
     });
-
-    void (async () => {
-      try {
-        const settings = await getSiteSettings();
-        const message = buildConfirmationMessage(
-          parsed.data.patientLanguage,
-          parsed.data.patientName,
-          date,
-          startTime,
-          settings.clinicName,
-          settings.phone
-        );
-        await sendSms({
-          phone: parsed.data.patientPhone,
-          message,
-          appointmentId: appointment.id,
-          type: "CONFIRMATION",
-        });
-      } catch {
-        // SMS failures should not block the booking flow.
-      }
-    })();
 
     logEvent({
       event: "appointment_created",
@@ -239,29 +216,8 @@ export async function updateAppointmentStatusAction(_prev: ActionResult, formDat
 
     const { previousAppointment, updatedAppointment } = mutationResult.data;
 
-    if (updatedAppointment.status === "CANCELLED" && previousAppointment.status !== "CANCELLED") {
-      void (async () => {
-        try {
-          const settings = await getSiteSettings();
-          const dateStr = dateToIsoDate(previousAppointment.date);
-          const message = buildCancellationMessage(
-            previousAppointment.patientLanguage,
-            previousAppointment.patientName,
-            dateStr,
-            previousAppointment.startTime,
-            settings.clinicName,
-            settings.phone
-          );
-          await sendSms({
-            phone: previousAppointment.patientPhone,
-            message,
-            appointmentId: previousAppointment.id,
-            type: "CANCELLATION",
-          });
-        } catch {
-          // SMS failures should not block the admin flow.
-        }
-      })();
+    if (updatedAppointment.status !== previousAppointment.status) {
+      void kickSmsOutboxProcessing().catch(() => undefined);
     }
 
     logEvent({
@@ -380,27 +336,7 @@ export async function cancelAppointmentByPhoneAction(
       };
     }
 
-    void (async () => {
-      try {
-        const settings = await getSiteSettings();
-        const message = buildCancellationMessage(
-          appointment.patientLanguage,
-          appointment.patientName,
-          date,
-          appointment.startTime,
-          settings.clinicName,
-          settings.phone
-        );
-        await sendSms({
-          phone: appointment.patientPhone,
-          message,
-          appointmentId: appointment.id,
-          type: "CANCELLATION",
-        });
-      } catch {
-        // SMS failures should not block public cancellation flow.
-      }
-    })();
+    void kickSmsOutboxProcessing().catch(() => undefined);
 
     revalidatePath("/admin/appointments");
 
