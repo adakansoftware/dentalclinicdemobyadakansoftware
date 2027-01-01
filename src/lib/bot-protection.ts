@@ -1,20 +1,10 @@
 import { getOptionalEnv } from "@/lib/env";
 
-export function isTurnstileEnabled() {
-  const env = getOptionalEnv();
-  return Boolean(env.TURNSTILE_SECRET_KEY && env.NEXT_PUBLIC_TURNSTILE_SITE_KEY);
-}
-
-export function getTurnstileSiteKey() {
-  return getOptionalEnv().NEXT_PUBLIC_TURNSTILE_SITE_KEY ?? "";
-}
-
 export async function verifyTurnstileToken(token: FormDataEntryValue | null): Promise<boolean> {
   const env = getOptionalEnv();
 
-  if (!env.TURNSTILE_SECRET_KEY || !env.NEXT_PUBLIC_TURNSTILE_SITE_KEY) {
-    return true;
-  }
+  if (!env.TURNSTILE_SECRET_KEY && !env.NEXT_PUBLIC_TURNSTILE_SITE_KEY) return true;
+  if (!env.TURNSTILE_SECRET_KEY || !env.NEXT_PUBLIC_TURNSTILE_SITE_KEY) return false;
 
   if (typeof token !== "string" || token.trim().length === 0) {
     return false;
@@ -45,8 +35,8 @@ export async function verifyTurnstileToken(token: FormDataEntryValue | null): Pr
     return false;
   }
 
-  const result = (await response.json()) as { success?: boolean; hostname?: string };
-  if (result.success !== true) {
+  const result = await response.json().catch(() => null);
+  if (result?.success !== true || typeof result.hostname !== "string" || !result.hostname) {
     return false;
   }
 
@@ -66,9 +56,5 @@ export async function verifyTurnstileToken(token: FormDataEntryValue | null): Pr
       }
     });
 
-  if (result.hostname && allowedHosts.length > 0 && !allowedHosts.includes(result.hostname.toLowerCase())) {
-    return false;
-  }
-
-  return true;
+  return allowedHosts.includes(result.hostname.toLowerCase());
 }

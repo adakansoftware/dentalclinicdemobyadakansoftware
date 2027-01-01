@@ -27,6 +27,7 @@ function buildCsp(request: NextRequest) {
       ? "'self' http: https: ws: wss:"
       : "'self' https: wss:";
 
+  const turnstile = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY?.trim() ? " https://challenges.cloudflare.com" : "";
   const directives = [
     "default-src 'self'",
     "base-uri 'self'",
@@ -34,9 +35,9 @@ function buildCsp(request: NextRequest) {
     "img-src 'self' data: blob: https:",
     "font-src 'self' data: https:",
     "style-src 'self' 'unsafe-inline' https:",
-    isLocalRequest ? "script-src 'self' 'unsafe-inline' 'unsafe-eval'" : "script-src 'self' 'unsafe-inline'",
+    (isLocalRequest ? "script-src 'self' 'unsafe-inline' 'unsafe-eval'" : "script-src 'self' 'unsafe-inline'") + turnstile,
     `connect-src ${connectSources}`,
-    "frame-src 'self' https://www.google.com https://www.google.com.tr",
+    "frame-src 'self' https://www.google.com https://www.google.com.tr" + turnstile,
     "frame-ancestors 'none'",
     "object-src 'none'",
   ];

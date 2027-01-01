@@ -1,13 +1,48 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Script from "next/script";
-import { getTurnstileSiteKey, isTurnstileEnabled } from "@/lib/bot-protection";
+
+type Turnstile = {
+  render: (element: HTMLElement, options: { sitekey: string }) => string;
+  remove: (id: string) => void;
+  reset: (id: string) => void;
+};
+
+const siteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY?.trim();
+const ready = new Set<() => void>();
+
+function notifyWidgets() {
+  ready.forEach(mount => mount());
+}
 
 export default function SpamProtectionFields() {
-  const [startedAt] = useState(() => Date.now().toString());
-  const turnstileEnabled = isTurnstileEnabled();
-  const siteKey = getTurnstileSiteKey();
+  const [startedAt, setStartedAt] = useState("");
+  const widget = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    setStartedAt(Date.now().toString());
+    const element = widget.current;
+    if (!element || !siteKey) return;
+    const form = element.closest("form");
+    const client = window as Window & { turnstile?: Turnstile };
+    let id: string | undefined;
+    const mount = () => {
+      if (id === undefined && client.turnstile) {
+        id = client.turnstile.render(element, { sitekey: siteKey });
+      }
+    };
+    const reset = () => {
+      if (id !== undefined) client.turnstile?.reset(id);
+    };
+    ready.add(mount);
+    mount();
+    form?.addEventListener("reset", reset);
+    return () => {
+      ready.delete(mount);
+      form?.removeEventListener("reset", reset);
+      if (id !== undefined) client.turnstile?.remove(id);
+    };
+  }, []);
 
   return (
     <>
@@ -16,11 +51,11 @@ export default function SpamProtectionFields() {
         <input id="website" name="website" type="text" tabIndex={-1} autoComplete="off" />
       </div>
       <input type="hidden" name="formStartedAt" value={startedAt} />
-      {turnstileEnabled ? (
+      {siteKey ? (
         <>
-          <Script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer />
+          <Script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" onReady={notifyWidgets} />
           <div className="pt-2">
-            <div className="cf-turnstile" data-sitekey={siteKey} />
+            <div className="cf-turnstile" ref={widget} />
           </div>
         </>
       ) : null}
