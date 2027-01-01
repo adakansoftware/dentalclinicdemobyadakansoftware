@@ -34,7 +34,14 @@ function rotateSmokeIp() {
   return smokeClientIp;
 }
 const cwd = process.cwd();
-const nextBin = path.join(cwd, "node_modules", ".bin", process.platform === "win32" ? "next.cmd" : "next");
+const nextBin = path.join(cwd, "node_modules", "next", "dist", "bin", "next");
+const testUrl = new URL(process.env.TEST_DATABASE_URL || "about:blank");
+if (testUrl.hostname !== "127.0.0.1" || testUrl.username !== "clinic_test" ||
+    testUrl.protocol !== "postgresql:" || testUrl.search) {
+  throw new Error("Set TEST_DATABASE_URL to an isolated local clinic_test database.");
+}
+process.env.DATABASE_URL = process.env.DIRECT_URL = testUrl.href;
+process.env.SMS_ENABLED = "false";
 const prisma = new PrismaClient();
 
 function assert(condition, message) {
@@ -97,16 +104,8 @@ async function request(pathname, init) {
 }
 
 function startServer() {
-  if (process.platform === "win32") {
-    return spawn("cmd.exe", ["/c", nextBin, "start", "-p", String(port)], {
-      cwd,
-      env: { ...process.env, PORT: String(port) },
-      stdio: ["ignore", "pipe", "pipe"],
-      windowsHide: true,
-    });
-  }
-
-  return spawn(nextBin, ["start", "-p", String(port)], {
+  return spawn(process.execPath, [nextBin, "start", "-H", "127.0.0.1", "-p", String(port)], {
+    windowsHide: true,
     cwd,
     env: { ...process.env, PORT: String(port) },
     stdio: ["ignore", "pipe", "pipe"],
@@ -203,6 +202,14 @@ async function main() {
     }
 
     rotateSmokeIp();
+    const smsUnauthorized = await request("/api/cron/sms");
+    assert(smsUnauthorized.status === 401, "SMS cron must require authorization");
+    if (process.env.CRON_SECRET) {
+      const sms = await request("/api/cron/sms", {
+        headers: { authorization: "Bearer " + process.env.CRON_SECRET },
+      });
+      assert(sms.status === 200 && JSON.parse(sms.text).sent === 0, "Expected disabled SMS worker");
+    }
     const cronUnauthorized = await request("/api/cron/reminders");
     assert(cronUnauthorized.status === 401, `/api/cron/reminders expected 401, got ${cronUnauthorized.status}`);
 
@@ -263,22 +270,6 @@ async function main() {
     if (!serverExited) {
       await stopServer(server);
     }
-    // The security layer persists suspicion/rate-limit state for the probe
-    // IPs this run used. The SecurityState table is shared with production,
-    // so clean the run's own residue instead of letting it linger until TTL.
-    await prisma.securityState.deleteMany({
-      where: {
-        OR: [
-          { key: { startsWith: "suspicion:127." } },
-          { key: { startsWith: "suspicion:192.168." } },
-          { key: { startsWith: "ratelimit:slots-api:127." } },
-          { key: { startsWith: "ratelimit:slots-api-target:127." } },
-          { key: { startsWith: "ratelimit:cron-reminders-route:127." } },
-          { key: { startsWith: "ratelimit:cron-reminders-route:192.168." } },
-          { key: { startsWith: "ratelimit:health-route:127." } },
-        ],
-      },
-    });
     await prisma.$disconnect();
   }
 
