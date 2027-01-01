@@ -58,6 +58,7 @@ function shouldSkipDb() {
 }
 
 async function getPrismaClient() {
+  if (process.env.NEXT_RUNTIME === "edge") throw new Error("Prisma requires the Node.js runtime");
   const mod = await import("@/lib/prisma");
   return mod.prisma;
 }
