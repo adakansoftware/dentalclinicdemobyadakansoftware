@@ -27,7 +27,13 @@ async function snapshot(url) {
       tables[key] = createHash("sha256").update(data).digest("hex");
     }
     assert.ok(await db.specialist.count(), "Expected a seeded clinic database");
-    return tables;
+    const [sequence] = await db.$queryRaw`
+      SELECT last_value, is_called FROM public."AppointmentHistory_id_seq"
+    `;
+    const latest = await db.appointmentHistory.aggregate({ _max: { id: true } });
+    const nextId = sequence.last_value + (sequence.is_called ? 1n : 0n);
+    assert.ok(nextId > (latest._max.id ?? 0n), "Appointment history sequence is behind existing records");
+    return { tables, nextId };
   } finally {
     await db.$disconnect();
   }
@@ -35,7 +41,8 @@ async function snapshot(url) {
 
 const before = await snapshot(source);
 const after = await snapshot(restored);
-for (const name of Object.keys(before)) {
-  assert.ok(before[name] === after[name], "Restore mismatch in " + name);
+for (const name of Object.keys(before.tables)) {
+  assert.ok(before.tables[name] === after.tables[name], "Restore mismatch in " + name);
 }
-console.log("Restore verified for", Object.keys(before).length, "application tables.");
+assert.ok(before.nextId === after.nextId, "Restore mismatch in appointment history sequence");
+console.log("Restore verified for", Object.keys(before.tables).length, "application tables and history sequence.");
