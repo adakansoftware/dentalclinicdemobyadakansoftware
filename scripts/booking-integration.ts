@@ -122,6 +122,11 @@ async function main() {
     await assert.rejects(confirm(), { code: "APPOINTMENT_STATUS_CONFLICT" });
     await prisma.blockedSlot.delete({ where: { id: block.id } });
     const confirmed = await confirm();
+    // With SMS disabled, only the manually injected obsolete fixture may exist.
+    assert.deepEqual(await prisma.smsLog.findMany({
+      where: { appointment: { specialistId: id } },
+      select: { id: true, providerRef: true },
+    }), [{ id: queued.id, providerRef: "obsolete" }]);
     assert.equal(confirmed.updatedAppointment.endTime, "15:00");
     assert.equal(await prisma.appointmentHistory.count({ where: { appointmentId: legacy.id } }), 2);
     console.log("History, phone variants, blocked intervals and legacy durations passed.");

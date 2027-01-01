@@ -100,6 +100,12 @@ export async function GET(request: Request) {
   }
 
   const tomorrowDate = getTomorrowDateInTurkey();
+  if (env.SMS_ENABLED !== "true") {
+    return jsonOk({
+      success: true, disabled: true, total: 0, enqueued: 0, sent: 0, failed: 0, skipped: 0,
+      date: tomorrowDate, responseTimeMs: getDurationMs(startedAt),
+    }, { requestId });
+  }
   const tomorrow = dateOnlyToDbDate(tomorrowDate);
   const leaseOwner = requestId;
   const leaseKey = `cron-reminders:${tomorrowDate}`;
