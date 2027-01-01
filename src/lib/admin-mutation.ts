@@ -75,7 +75,7 @@ export async function runAdminMutation<T = unknown>(
     return { success: false, error: "Istek boyutu desteklenmiyor" };
   }
 
-  const admin = await requireAdmin();
+  const admin = await requireAdmin(true);
   const perIpDecision = await getRateLimitDecisionByKeyAsync(
     {
       scope: "admin-mutation-ip",

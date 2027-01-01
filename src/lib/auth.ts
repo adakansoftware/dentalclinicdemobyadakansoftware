@@ -103,7 +103,7 @@ export async function grantRecentAdminStepUp(adminId: string) {
   });
 }
 
-const getAdminFromSessionCached = cache(async () => {
+const getAdminFromSessionCached = cache(async (canWriteCookies: boolean) => {
   const token = await getSessionToken();
   if (!token) return null;
   const sessionGuard = await getSessionGuardToken();
@@ -116,7 +116,7 @@ const getAdminFromSessionCached = cache(async () => {
     () =>
       prisma.adminSession.findFirst({
         where: {
-          OR: [{ token: hashedToken }, { token }],
+          token: hashedToken,
         },
         include: { admin: true },
       }),
@@ -124,7 +124,7 @@ const getAdminFromSessionCached = cache(async () => {
     { timeoutMs: 3000, shouldLog: false }
   );
 
-  if (!session || session.expiresAt < new Date()) {
+  if (!session || session.expiresAt <= new Date()) {
     if (session) {
       await safeQuery("delete expired admin session", () => prisma.adminSession.delete({ where: { id: session.id } }), null, {
         shouldLog: false,
@@ -134,7 +134,7 @@ const getAdminFromSessionCached = cache(async () => {
   }
 
   if (shouldInvalidateAdminSessionGuard(token, clientBinding, sessionGuard)) {
-    await clearSessionCookies();
+    if (canWriteCookies) await clearSessionCookies();
     logEvent({
       level: "warn",
       event: "admin_session_guard_rejected",
@@ -146,25 +146,13 @@ const getAdminFromSessionCached = cache(async () => {
     return null;
   }
 
-  if (session.token === token) {
-    await safeQuery(
-      "upgrade legacy admin session token",
-      () =>
-        prisma.adminSession.update({
-          where: { id: session.id },
-          data: { token: hashedToken },
-        }),
-      null
-    );
-  }
-
-  if (shouldRotateAdminSession(session.createdAt)) {
+  if (canWriteCookies && shouldRotateAdminSession(session.createdAt)) {
     const rotatedToken = randomBytes(32).toString("hex");
-    await safeQuery(
+    const rotated = await safeQuery(
       "rotate admin session token",
       () =>
-        prisma.adminSession.update({
-          where: { id: session.id },
+        prisma.adminSession.updateMany({
+          where: { id: session.id, token: hashedToken, expiresAt: { gt: new Date() } },
           data: {
             token: hashSessionToken(rotatedToken),
             createdAt: new Date(),
@@ -173,6 +161,7 @@ const getAdminFromSessionCached = cache(async () => {
       null,
       { shouldLog: false }
     );
+    if (rotated?.count !== 1) return null;
     await setSessionCookie(rotatedToken);
   }
 
@@ -180,16 +169,16 @@ const getAdminFromSessionCached = cache(async () => {
 });
 
 export async function getAdminFromSession() {
-  return getAdminFromSessionCached();
+  return getAdminFromSessionCached(false);
 }
 
-export async function requireAdmin() {
+export async function requireAdmin(canWriteCookies = false) {
   const allowed = await isAdminRequestAllowed();
   if (!allowed) {
     redirect("/admin/login");
   }
 
-  const admin = await getAdminFromSession();
+  const admin = await getAdminFromSessionCached(canWriteCookies);
   if (!admin) {
     redirect("/admin/login");
   }
@@ -205,7 +194,7 @@ export async function destroySession() {
       () =>
         prisma.adminSession.deleteMany({
           where: {
-            OR: [{ token }, { token: hashedToken }],
+            token: hashedToken,
           },
         }),
       null,
