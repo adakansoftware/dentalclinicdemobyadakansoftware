@@ -160,3 +160,11 @@ describe("loginSchema", () => {
     expect(loginSchema.safeParse({ email: "admin@example.com", password: "" }).success).toBe(false);
   });
 });
+
+test.each(["----------", "00000000000", "555---1234", "++905551112233", "1234567890123456"])(
+  "rejects invalid patient number %s consistently", patientPhone => {
+    for (const schema of [createAppointmentSchema, cancelAppointmentSchema, lookupAppointmentsSchema]) {
+      expect(schema.safeParse({ ...validAppointment, patientPhone }).success).toBe(false);
+    }
+  }
+);

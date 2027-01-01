@@ -1,5 +1,6 @@
 "use server";
 
+import { normalizePatientPhone } from "@/lib/patient-phone";
 import { z } from "zod";
 import {
   cancelAppointmentSchema,
@@ -34,7 +35,7 @@ export async function createAppointmentAction(_prev: ActionResult, formData: For
       limit: 6,
       windowMs: 15 * 60 * 1000,
       keySuffix: [
-        String(formData.get("patientPhone") ?? ""),
+        normalizePatientPhone(String(formData.get("patientPhone") ?? "")),
         String(formData.get("date") ?? ""),
         String(formData.get("startTime") ?? ""),
       ].join(":"),
@@ -43,7 +44,7 @@ export async function createAppointmentAction(_prev: ActionResult, formData: For
       scope: "appointment-create",
       ttlMs: 20_000,
       values: [
-        String(formData.get("patientPhone") ?? ""),
+        normalizePatientPhone(String(formData.get("patientPhone") ?? "")),
         String(formData.get("date") ?? ""),
         String(formData.get("startTime") ?? ""),
         String(formData.get("specialistId") ?? ""),
@@ -223,14 +224,14 @@ export async function cancelAppointmentByPhoneAction(
       scope: "appointment-cancel",
       limit: 4,
       windowMs: 15 * 60 * 1000,
-      keySuffix: [String(formData.get("patientPhone") ?? ""), String(formData.get("date") ?? "")].join(":"),
+      keySuffix: [normalizePatientPhone(String(formData.get("patientPhone") ?? "")), String(formData.get("date") ?? "")].join(":"),
     },
     replayProtection: {
       scope: "appointment-cancel",
       ttlMs: 20_000,
       values: [
         Boolean(formData.get("verification")),
-        String(formData.get("patientPhone") ?? ""),
+        normalizePatientPhone(String(formData.get("patientPhone") ?? "")),
         String(formData.get("date") ?? ""),
         String(formData.get("patientName") ?? ""),
       ],
@@ -349,12 +350,12 @@ export async function lookupAppointmentsByPhoneAction(
       scope: "appointment-lookup",
       limit: 5,
       windowMs: 15 * 60 * 1000,
-      keySuffix: String(formData.get("patientPhone") ?? ""),
+      keySuffix: normalizePatientPhone(String(formData.get("patientPhone") ?? "")),
     },
     replayProtection: {
       scope: "appointment-lookup",
       ttlMs: 10_000,
-      values: [Boolean(formData.get("verification")), String(formData.get("patientPhone") ?? ""), String(formData.get("patientName") ?? "")],
+      values: [Boolean(formData.get("verification")), normalizePatientPhone(String(formData.get("patientPhone") ?? "")), String(formData.get("patientName") ?? "")],
       duplicateErrorMessage: "Ayni sorgu kisa sure once yapildi. Lutfen tekrar deneyin.",
     },
     validationErrorMessage: "Istek dogrulanamadi. Lutfen formu tekrar gonderin.",

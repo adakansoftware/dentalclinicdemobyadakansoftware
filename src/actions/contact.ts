@@ -1,5 +1,6 @@
 "use server";
 
+import { normalizePatientPhone } from "@/lib/patient-phone";
 import { z } from "zod";
 import { runAdminMutation } from "@/lib/admin-mutation";
 import { contactSchema } from "@/lib/action-schemas";
@@ -25,13 +26,13 @@ export async function submitContactAction(_prev: ActionResult, formData: FormDat
       scope: "contact-submit",
       limit: 5,
       windowMs: 15 * 60 * 1000,
-      keySuffix: [String(formData.get("phone") ?? ""), String(formData.get("email") ?? "")].join(":"),
+      keySuffix: [normalizePatientPhone(String(formData.get("phone") ?? "")), String(formData.get("email") ?? "")].join(":"),
     },
     replayProtection: {
       scope: "contact-submit",
       ttlMs: 30_000,
       values: [
-        String(formData.get("phone") ?? ""),
+        normalizePatientPhone(String(formData.get("phone") ?? "")),
         String(formData.get("email") ?? ""),
         String(formData.get("subject") ?? ""),
       ],

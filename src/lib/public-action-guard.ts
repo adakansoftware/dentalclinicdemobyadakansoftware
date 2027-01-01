@@ -1,3 +1,5 @@
+import { createHmac } from "node:crypto";
+import { getEnv } from "@/lib/env";
 import { buildActionReplayKey, claimActionReplayAsync } from "@/lib/action-replay";
 import { verifyTurnstileToken } from "@/lib/bot-protection";
 import { getSuspicionDecisionAsync, recordSuspiciousActivityAsync } from "@/lib/attack-monitor";
@@ -73,7 +75,13 @@ export async function runPublicActionGuard<T = unknown>(
     return null;
   }
 
-  const allowed = await enforceRateLimit(rateLimit);
+  // Do not persist phone numbers or emails in distributed rate-limit keys.
+  const allowed = await enforceRateLimit({
+    ...rateLimit,
+    keySuffix: rateLimit.keySuffix
+      ? createHmac("sha256", getEnv().SESSION_SECRET).update(rateLimit.keySuffix).digest("hex")
+      : undefined,
+  });
   if (!allowed) {
     await recordSuspiciousActivityAsync(clientIpKey, 1);
     return { success: false, error: rateLimitErrorMessage };
