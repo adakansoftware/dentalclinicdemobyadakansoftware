@@ -102,7 +102,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
               FROM pg_indexes
               WHERE schemaname = 'public'
                 AND tablename = 'Appointment'
-                AND indexname = 'appointment_active_slot_unique'
+                AND indexname IN ('appointment_active_slot_unique', 'appointment_active_no_overlap')
             `,
           ])
         )
@@ -116,7 +116,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     const turnstileConfigured = Boolean(env.TURNSTILE_SECRET_KEY && env.NEXT_PUBLIC_TURNSTILE_SITE_KEY);
     const cronConfigured = Boolean(env.CRON_SECRET);
     const smsEnabled = env.SMS_ENABLED === "true";
-    const dbHardeningConfigured = hardeningRows.length > 0;
+    const dbHardeningConfigured = hardeningRows.length === 2;
     const resilience = getResilienceSnapshot();
     const resilienceSummary = {
       openCircuitCount: Object.values(resilience.circuits).filter((c) => c.isOpen).length,
