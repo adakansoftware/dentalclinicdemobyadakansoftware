@@ -10,10 +10,11 @@ import { requirePatientAccess } from "@/lib/patient-access";
 import {
   cancelAppointmentByPhoneRecord,
   createAppointmentRecord,
+  findPatientVisits,
   lookupAppointmentsByPhoneRecord,
   updateAppointmentStatusRecord,
 } from "@/lib/appointment-service";
-import { isBackendError } from "@/lib/backend-errors";
+import { BackendError, isBackendError } from "@/lib/backend-errors";
 import { buildActionReplayKey, claimActionReplayAsync } from "@/lib/action-replay";
 import { getTodayDateInTurkey, compareDateStrings } from "@/lib/date";
 import { runAdminMutation } from "@/lib/admin-mutation";
@@ -264,9 +265,13 @@ export async function cancelAppointmentByPhoneAction(
   }
 
   try {
-    const error = await requirePatientAccess(parsed.data, formData.get("verification"));
+    const visits = await findPatientVisits(parsed.data);
+    const error = await requirePatientAccess({ ...parsed.data, visits }, formData.get("verification"));
     if (error) return { success: false, error };
+    if (visits.length !== 1) throw new BackendError("APPOINTMENT_CANCEL_CONFLICT");
     const appointment = await cancelAppointmentByPhoneRecord({
+      targetId: visits[0].id,
+      targetVersion: visits[0].updatedAt,
       patientName,
       patientPhone,
       date,
@@ -311,8 +316,8 @@ export async function cancelAppointmentByPhoneAction(
         success: false,
         error:
           patientLanguage === "EN"
-            ? "Multiple appointments were found for that phone number on the selected date. Please contact the clinic."
-            : "Secilen tarihte bu numaraya ait birden fazla randevu bulundu. Lutfen klinikle iletisime gecin.",
+            ? "The appointment has changed. Please contact the clinic."
+            : "Randevu değişti. Lütfen klinikle iletişime geçin.",
       };
     }
 
@@ -371,16 +376,16 @@ export async function lookupAppointmentsByPhoneAction(
   }
 
   const { patientName, patientPhone, patientLanguage } = parsed.data;
-  const today = getTodayDateInTurkey();
 
   try {
-    const error = await requirePatientAccess(parsed.data, formData.get("verification"));
+    const visits = await findPatientVisits(parsed.data);
+    const error = await requirePatientAccess({ ...parsed.data, visits }, formData.get("verification"));
     if (error) return { success: false, error };
     const matches = await lookupAppointmentsByPhoneRecord({
       patientName,
       patientPhone,
       patientLanguage,
-      fromDate: today,
+      visitIds: visits.map(visit => visit.id),
     });
 
     if (matches.length === 0) {

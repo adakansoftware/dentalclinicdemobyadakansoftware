@@ -3,7 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { lockSchedule } from "@/lib/appointment-conflicts";
 import { canTransitionAppointmentStatus } from "@/lib/appointment-state";
 import { getAvailableSlotsFromDb } from "@/lib/slots";
-import { compareDateStrings, dateOnlyToDbDate, dateToIsoDate, getUtcRangeForTurkeyDate } from "@/lib/date";
+import { dateOnlyToDbDate, dateToIsoDate, getTodayDateInTurkey, getCurrentMinutesInTurkey } from "@/lib/date";
 import { enqueueStatusSms } from "@/lib/sms";
 import { getSiteSettings } from "@/lib/settings";
 import { BackendError } from "@/lib/backend-errors";
@@ -18,36 +18,40 @@ function normalizeNameForComparison(name: string) {
     .trim();
 }
 
-async function getAppointmentIdsByNormalizedPhone(params: {
-  normalizedPhone: string;
-  startUtc: Date;
-  endUtc?: Date;
-  activeOnly?: boolean;
-  limit: number;
-}) {
-  const variants = phoneLookupVariants(params.normalizedPhone);
-  const rows =
-    params.activeOnly && params.endUtc
-      ? await prisma.$queryRaw<Array<{ id: string }>>`
-          SELECT id
-          FROM "Appointment"
-          WHERE "date" >= ${params.startUtc}
-            AND "date" <= ${params.endUtc}
-            AND "status" IN ('PENDING', 'CONFIRMED')
-            AND regexp_replace("patientPhone", '\\D', '', 'g') = ANY(${variants}::text[])
-          ORDER BY "date" ASC, "startTime" ASC
-          LIMIT ${params.limit}
-        `
-      : await prisma.$queryRaw<Array<{ id: string }>>`
-          SELECT id
-          FROM "Appointment"
-          WHERE "date" >= ${params.startUtc}
-            AND regexp_replace("patientPhone", '\\D', '', 'g') = ANY(${variants}::text[])
-          ORDER BY "date" ASC, "startTime" ASC
-          LIMIT ${params.limit}
-        `;
+type Candidate = {
+  status: "PENDING" | "CONFIRMED";
+  id: string;
+  patientName: string;
+  specialistId: string;
+  startTime: string;
+  date: Date;
+  updatedAt: Date;
+};
 
-  return rows.map((row) => row.id);
+function isUpcoming(date: string, time: string, now = new Date()) {
+  const today = getTodayDateInTurkey(now);
+  const [hours, minutes] = time.split(":").map(Number);
+  return date > today || (date === today && hours * 60 + minutes > getCurrentMinutesInTurkey(now));
+}
+
+// Filter the name before limiting results: families can share a phone number.
+export async function findPatientVisits(input: {
+  patientPhone: string; patientName: string; date?: string;
+}) {
+  const variants = phoneLookupVariants(input.patientPhone);
+  const from = input.date ?? getTodayDateInTurkey();
+  const rows = await prisma.$queryRaw<Candidate[]>`
+    SELECT id, "status", "patientName", "specialistId", "startTime", "date", "updatedAt"
+    FROM "Appointment"
+    WHERE "date" >= ${from}::date
+      AND (${!input.date} OR "date" = ${from}::date)
+      AND "status" IN ('PENDING', 'CONFIRMED')
+      AND regexp_replace("patientPhone", '[^0-9]', '', 'g') = ANY(${variants}::text[])
+    ORDER BY "date", "startTime", id
+  `;
+  const name = normalizeNameForComparison(input.patientName);
+  return rows.filter(row => normalizeNameForComparison(row.patientName) === name &&
+    isUpcoming(dateToIsoDate(row.date), row.startTime));
 }
 
 export interface CreateAppointmentRecordInput {
@@ -152,58 +156,26 @@ export interface CancelAppointmentByPhoneRecordInput {
   patientName: string;
   patientPhone: string;
   date: string;
+  targetId: string;
+  targetVersion: Date;
 }
 
 export async function cancelAppointmentByPhoneRecord(input: CancelAppointmentByPhoneRecordInput) {
-  const normalizedPhone = normalizePatientPhone(input.patientPhone);
-  const normalizedName = normalizeNameForComparison(input.patientName);
-  const { startUtc, endUtc } = getUtcRangeForTurkeyDate(input.date);
-
-  const matchingIds = await getAppointmentIdsByNormalizedPhone({
-    normalizedPhone,
-    startUtc,
-    endUtc,
-    activeOnly: true,
-    limit: 20,
-  });
-
-  const activeAppointments = matchingIds.length
-    ? await prisma.appointment.findMany({
-        where: {
-          id: {
-            in: matchingIds,
-          },
-        },
-        orderBy: {
-          startTime: "asc",
-        },
-      })
-    : [];
-
-  const matchingAppointments = activeAppointments.filter(
-    (appointment) =>
-      normalizePatientPhone(appointment.patientPhone) === normalizedPhone &&
-      normalizeNameForComparison(appointment.patientName) === normalizedName
-  );
-
-  if (matchingAppointments.length > 1) {
-    throw new BackendError("APPOINTMENT_CANCEL_CONFLICT", "Multiple matching appointments found", {
-      date: input.date,
-    });
+  const matches = await findPatientVisits(input);
+  const appointment = matches[0];
+  if (!appointment) return null;
+  if (matches.length !== 1 || appointment.id !== input.targetId ||
+      appointment.updatedAt.getTime() !== input.targetVersion.getTime()) {
+    throw new BackendError("APPOINTMENT_CANCEL_CONFLICT");
   }
-
-  const appointment = matchingAppointments[0] ?? null;
-  if (!appointment) {
-    return null;
-  }
-
   const settings = await getSiteSettings();
   return prisma.$transaction(async (tx) => {
     await lockSchedule(tx, appointment.specialistId);
+    if (!isUpcoming(input.date, appointment.startTime)) throw new BackendError("APPOINTMENT_CANCEL_CONFLICT");
     const result = await tx.appointment.updateMany({
       where: {
         id: appointment.id, updatedAt: appointment.updatedAt,
-        status: { in: ["PENDING", "CONFIRMED"] },
+        status: appointment.status, date: dateOnlyToDbDate(input.date),
       },
       data: { status: "CANCELLED" },
     });
@@ -224,7 +196,7 @@ export interface LookupAppointmentsByPhoneRecordInput {
   patientName: string;
   patientPhone: string;
   patientLanguage: "TR" | "EN";
-  fromDate: string;
+  visitIds: string[];
 }
 
 export async function lookupAppointmentsByPhoneRecord(
@@ -232,22 +204,17 @@ export async function lookupAppointmentsByPhoneRecord(
 ): Promise<PublicAppointmentLookupItem[]> {
   const normalizedPhone = normalizePatientPhone(input.patientPhone);
   const normalizedName = normalizeNameForComparison(input.patientName);
-  const { startUtc } = getUtcRangeForTurkeyDate(input.fromDate);
-
-  const matchingIds = await getAppointmentIdsByNormalizedPhone({
-    normalizedPhone,
-    startUtc,
-    limit: 50,
-  });
-
+  const matchingIds = input.visitIds.slice(0, 50);
   const appointments = matchingIds.length
     ? await prisma.appointment.findMany({
         where: {
           id: {
             in: matchingIds,
           },
+          status: { in: ["PENDING", "CONFIRMED"] },
         },
-        include: {
+        select: {
+          id: true, patientPhone: true, patientName: true, date: true, startTime: true, endTime: true, status: true,
           service: {
             select: {
               nameTr: true,
@@ -270,7 +237,7 @@ export async function lookupAppointmentsByPhoneRecord(
       (appointment) =>
         normalizePatientPhone(appointment.patientPhone) === normalizedPhone &&
         normalizeNameForComparison(appointment.patientName) === normalizedName &&
-        compareDateStrings(dateToIsoDate(appointment.date), input.fromDate) >= 0
+        isUpcoming(dateToIsoDate(appointment.date), appointment.startTime)
     )
     .map((appointment) => ({
       id: appointment.id,

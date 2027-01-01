@@ -12,7 +12,7 @@ async function main() {
   process.env.SMS_ENABLED = "false";
   process.env.SESSION_SECRET = randomUUID();
   const { prisma } = await import("../src/lib/prisma");
-  const { createAppointmentRecord, updateAppointmentStatusRecord, cancelAppointmentByPhoneRecord } = await import("../src/lib/appointment-service");
+  const { createAppointmentRecord, updateAppointmentStatusRecord, cancelAppointmentByPhoneRecord, findPatientVisits } = await import("../src/lib/appointment-service");
   const id = randomUUID();
   const date = getTomorrowDateInTurkey();
   const patient = { patientName: id, patientPhone: "05551112233", patientEmail: "",
@@ -41,7 +41,7 @@ async function main() {
       data: { ...patient, date: dateOnlyToDbDate(date), startTime, endTime },
     });
     await assert.rejects(insert("09:45", "10:15"), /appointment_active_no_overlap/);
-    await insert(row.endTime, "11:00");
+    const adjacent = await insert(row.endTime, "11:00");
     await updateAppointmentStatusRecord({ id: row.id, status: "CONFIRMED", adminId: "test-admin" });
     const queued = await prisma.smsLog.create({
       data: { appointmentId: row.id, type: "CONFIRMATION", phone: patient.patientPhone, message: "test" },
@@ -62,7 +62,12 @@ async function main() {
     ]);
     const other = await book("13:00", "14:00");
     await prisma.appointment.update({ where: { id: other.id }, data: { patientName: "another" } });
-    const cancelled = await cancelAppointmentByPhoneRecord({ ...patient, patientPhone: "+90 555 111 22 33", date });
+    assert.deepEqual((await findPatientVisits({ ...patient, date })).map(v => v.id), [adjacent.id]);
+    const cancelInput = { ...patient, patientPhone: "+90 555 111 22 33", date,
+      targetId: adjacent.id, targetVersion: adjacent.updatedAt };
+    await assert.rejects(cancelAppointmentByPhoneRecord({ ...cancelInput, targetId: row.id }),
+      { code: "APPOINTMENT_CANCEL_CONFLICT" });
+    const cancelled = await cancelAppointmentByPhoneRecord(cancelInput);
     assert.equal(cancelled?.startTime, row.endTime);
     assert.equal(await prisma.appointmentHistory.count({
       where: { appointmentId: cancelled?.id, actor: "PATIENT", nextStatus: "CANCELLED" },

@@ -10,7 +10,7 @@ vi.mock("@/lib/env", () => ({ getEnv: () => mocks.env }));
 vi.mock("@/lib/sms", () => ({ sendNetgsm: mocks.send }));
 vi.mock("@/lib/prisma", () => ({ prisma: { securityState: mocks } }));
 
-const user = { patientName: "Test", patientPhone: "05551112233", patientLanguage: "TR" as const };
+const user = { visits: [{ id: "one", updatedAt: new Date(0) }], patientName: "Test", patientPhone: "05551112233", patientLanguage: "TR" as const };
 beforeEach(() => {
   vi.resetAllMocks();
   vi.useFakeTimers();
@@ -59,4 +59,21 @@ test("disabled notifications and rate limits do not grant access", async () => {
   mocks.env.SMS_ENABLED = "false";
   expect(await requirePatientAccess(user, null)).toBeTruthy();
   expect(mocks.send).not.toHaveBeenCalled();
+});
+
+test("a cancellation link is bound to the original visit and version", async () => {
+  const cancel = { ...user, date: "2030-01-01" };
+  await requirePatientAccess(cancel, null);
+  const token = mocks.send.mock.calls[0][1].split("#verify=")[1];
+  for (const visit of [{ id: "replacement", updatedAt: new Date(0) }, { id: "one", updatedAt: new Date(1) }]) {
+    expect(await requirePatientAccess({ ...cancel, visits: [visit] }, token)).toBeTruthy();
+  }
+  expect(await requirePatientAccess(cancel, token)).toBeNull();
+});
+
+test("no matches and ambiguous cancellations do not generate SMS charges", async () => {
+  const notice = await requirePatientAccess({ ...user, visits: [] }, null);
+  expect(await requirePatientAccess({ ...user, date: "2030-01-01", visits: [...user.visits, ...user.visits] }, null)).toBe(notice);
+  expect(mocks.send).not.toHaveBeenCalled();
+  expect(await requirePatientAccess(user, null)).toBe(notice);
 });

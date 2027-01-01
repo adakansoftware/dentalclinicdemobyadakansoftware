@@ -10,6 +10,7 @@ type Request = {
   patientName: string;
   patientLanguage: "TR" | "EN";
   date?: string;
+  visits: { id: string; updatedAt: Date }[];
 };
 
 const kind = "patient-access";
@@ -26,7 +27,8 @@ export async function requirePatientAccess(input: Request, token: FormDataEntryV
   if (!/^905\d{9}$/.test(destination)) return unavailable;
   const digest = (value: string) => createHmac("sha256", env.SESSION_SECRET).update(value).digest("hex");
   const name = input.patientName.trim().replace(/\s+/g, " ").toLocaleLowerCase("tr-TR");
-  const scope = digest(JSON.stringify([destination, name, input.date ?? "lookup"]));
+  const target = input.date ? input.visits.map(v => [v.id, v.updatedAt.toISOString()]) : input.visits.map(v => v.id);
+  const scope = digest(JSON.stringify([destination, name, input.date ?? "lookup", target]));
   if (token) {
     if (typeof token === "string" && /^[\w-]{32}$/.test(token)) {
       const result = await prisma.securityState.deleteMany({
@@ -41,6 +43,10 @@ export async function requirePatientAccess(input: Request, token: FormDataEntryV
   }, digest(destination));
   if (!allowed) return english ? "Try again later." : "Daha sonra tekrar deneyin.";
 
+  const notice = english
+    ? "If a matching visit is found, open the SMS link and repeat within 5 minutes. Otherwise contact the clinic."
+    : "Eşleşme varsa SMS bağlantısını açıp 5 dakika içinde formu tekrarlayın. SMS gelmezse kliniği arayın.";
+  if (!input.visits.length || (input.date && input.visits.length !== 1)) return notice;
   const secret = randomBytes(24).toString("base64url");
   const key = keyOf(secret);
   const link = new URL(english ? "/en/appointment" : "/appointment", origin);
@@ -54,8 +60,7 @@ export async function requirePatientAccess(input: Request, token: FormDataEntryV
       ": 5 dk icinde formu tekrar gonderin. Paylasmayin. ") + link.href);
   } catch {
     await prisma.securityState.deleteMany({ where: { key, kind } });
-    return unavailable;
+    return notice;
   }
-  return english ? "Open the SMS link and submit the same form within 5 minutes." :
-    "SMS bağlantısını açın ve 5 dakika içinde aynı formu tekrar gönderin.";
+  return notice;
 }
