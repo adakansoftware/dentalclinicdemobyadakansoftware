@@ -100,7 +100,9 @@ Lookup and cancellation require SMS_ENABLED=true, NetGSM credentials and a
 canonical HTTPS NEXT_PUBLIC_SITE_URL or NEXT_PUBLIC_APP_URL. The recipient
 opens the link, then resubmits the same form on that page within five minutes.
 One link covers one operation, name and number, plus the date for cancellation.
-Only Turkish mobile numbers can use this flow. If unavailable, contact the
+Only Turkish mobile numbers can use this flow. Lookup covers upcoming active
+appointments. Cancellation also requires exactly one matching visit on that day.
+Changing or replacing the appointment invalidates the cancellation link. If unavailable, contact the
 clinic. Each request can incur an additional SMS charge. Links are sensitive.
 Keep request URLs and provider credentials out of proxy logs.
 
@@ -150,6 +152,11 @@ It includes:
 - bot protection readiness
 - cron secret readiness
 - SMS mode
+- SMS queue health. A warning indicates pending work older than 15 minutes,
+  rejected messages with exhausted retries, or uncertain delivery. A worker
+  interrupted during dispatch leaves a marker that becomes review-only after
+  its lease expires. Reconcile against NetGSM receipts before manual action.
+  Never requeue an uncertain delivery automatically.
 - DB hardening index presence
 
 Response also includes:

@@ -90,7 +90,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   }
 
   try {
-    const [schemaRows, hardeningRows] = await runWithCircuitBreaker(
+    const [schemaRows, hardeningRows, smsIssue] = await runWithCircuitBreaker(
       "health-route",
       { failureThreshold: 3, cooldownMs: 30_000, halfOpenMaxConcurrent: 1 },
       () =>
@@ -110,6 +110,16 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
                 AND tablename = 'Appointment'
                 AND indexname IN ('appointment_active_slot_unique', 'appointment_active_no_overlap')
             `,
+            prisma.smsLog.findFirst({
+              where: {
+                status: { in: ["PENDING", "FAILED"] },
+                OR: [
+                  { providerRef: { in: ["review", "exhausted"] } },
+                  { providerRef: { not: "obsolete" }, createdAt: { lt: new Date(Date.now() - 15 * 60_000) } },
+                ],
+              },
+              select: { id: true },
+            }),
           ])
         )
     );
@@ -132,6 +142,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     const summary = buildHealthSummary({
       databaseOk: true,
       historyReady,
+      smsNeedsReview: Boolean(smsIssue),
       envIssues,
       smsEnabled,
       hasCanonicalUrl,

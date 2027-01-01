@@ -525,3 +525,13 @@ test("missing appointment history makes an accessible database unready", () => {
   assert.equal(summary.status, "error");
   assert.deepEqual(summary.checks.filter(item => !item.ok).map(item => item.key), ["appointment_history"]);
 });
+
+test("SMS queue problems warn without declaring the database offline", () => {
+  const summary = buildHealthSummary({
+    databaseOk: true, historyReady: true, envIssues: [], smsEnabled: true,
+    hasCanonicalUrl: true, turnstileConfigured: true, cronConfigured: true,
+    dbHardeningConfigured: true, smsNeedsReview: true,
+  });
+  assert.equal(summary.status, "warn");
+  assert.deepEqual(summary.checks.filter(item => !item.ok).map(item => item.key), ["sms_queue"]);
+});

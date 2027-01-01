@@ -14,6 +14,7 @@ export function buildHealthSummary(options: {
   historyReady: boolean;
   envIssues: string[];
   smsEnabled: boolean;
+  smsNeedsReview?: boolean;
   hasCanonicalUrl: boolean;
   turnstileConfigured: boolean;
   cronConfigured: boolean;
@@ -59,6 +60,13 @@ export function buildHealthSummary(options: {
         options.dbHardeningConfigured
           ? "Database hardening index is present."
           : "Database hardening index is missing.",
+    },
+    {
+      key: "sms_queue",
+      ok: !options.smsNeedsReview && options.databaseOk,
+      detail: !options.databaseOk ? "Queue status unknown." : options.smsNeedsReview
+        ? "Check delayed, exhausted or unverified messages against provider receipts."
+        : "No delayed messages or unresolved delivery failures.",
     },
     {
       key: "sms",
