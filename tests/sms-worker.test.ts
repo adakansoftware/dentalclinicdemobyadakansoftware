@@ -19,10 +19,10 @@ beforeEach(() => {
     id: "a", appointmentId: "b", status: "FAILED", providerRef: "retry:2:1",
     phone: "00000000000", type: "CONFIRMATION", message: "test",
   }]);
-  db.appointment.findUnique.mockResolvedValue({ status: "CONFIRMED" });
+  db.appointment.findUnique.mockResolvedValue({ status: "CONFIRMED", date: new Date("2099-01-01"), startTime: "10:00" });
   db.smsLog.updateMany.mockResolvedValue({ count: 1 });
 });
-afterEach(() => { vi.unstubAllGlobals(); });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 test("a failed third attempt is terminal and does not store provider errors", async () => {
   fetchMock.mockResolvedValue({ ok: true, json: async () => ({ code: "30", description: "private" }) });
@@ -95,5 +95,14 @@ test("an abandoned provider handoff is quarantined without another send", async 
 test("invalidating a message between claim and handoff stops delivery", async () => {
   db.smsLog.updateMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 });
   expect((await processSmsOutbox()).skipped).toBe(1);
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
+test.each(["2026-01-14", "2026-01-15"])("expired confirmation on %s is retired without sending", async date => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-01-15T07:00:00Z"));
+  db.appointment.findUnique.mockResolvedValue({ status: "CONFIRMED", date: new Date(date), startTime: "10:00" });
+  expect((await processSmsOutbox()).skipped).toBe(1);
+  expect(db.smsLog.updateMany.mock.calls[1][0].data.providerRef).toBe("obsolete");
   expect(fetchMock).not.toHaveBeenCalled();
 });

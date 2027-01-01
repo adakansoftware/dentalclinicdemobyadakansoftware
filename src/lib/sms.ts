@@ -1,6 +1,6 @@
 import { normalizePatientPhone } from "@/lib/patient-phone";
 import type { Appointment, Prisma, SmsLog } from "@prisma/client";
-import { dateToIsoDate, getTomorrowDateInTurkey } from "@/lib/date";
+import { dateToIsoDate, getTomorrowDateInTurkey, isUpcoming } from "@/lib/date";
 import { prisma } from "@/lib/prisma";
 import { getEnv } from "@/lib/env";
 import { logEvent } from "@/lib/observability";
@@ -330,9 +330,10 @@ export async function processSmsOutbox(limit = 10): Promise<SmsOutboxResult> {
         id: log.appointmentId,
         smsLogs: { some: { id: log.id, providerRef: claimMarker } },
       },
-      select: { status: true, date: true },
+      select: { status: true, date: true, startTime: true },
     });
     if (current?.status !== expected ||
+        (log.type === "CONFIRMATION" && !isUpcoming(dateToIsoDate(current.date), current.startTime)) ||
         (log.type === "REMINDER" && dateToIsoDate(current.date) !== getTomorrowDateInTurkey())) {
       await prisma.smsLog.updateMany({
         where: { id: log.id, providerRef: claimMarker },

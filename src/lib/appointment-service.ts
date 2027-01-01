@@ -3,7 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { lockSchedule } from "@/lib/appointment-conflicts";
 import { canTransitionAppointmentStatus } from "@/lib/appointment-state";
 import { getAvailableSlotsFromDb } from "@/lib/slots";
-import { dateOnlyToDbDate, dateToIsoDate, getTodayDateInTurkey, getCurrentMinutesInTurkey } from "@/lib/date";
+import { dateOnlyToDbDate, dateToIsoDate, getTodayDateInTurkey, isUpcoming } from "@/lib/date";
 import { enqueueStatusSms } from "@/lib/sms";
 import { getSiteSettings } from "@/lib/settings";
 import { BackendError } from "@/lib/backend-errors";
@@ -27,12 +27,6 @@ type Candidate = {
   date: Date;
   updatedAt: Date;
 };
-
-function isUpcoming(date: string, time: string, now = new Date()) {
-  const today = getTodayDateInTurkey(now);
-  const [hours, minutes] = time.split(":").map(Number);
-  return date > today || (date === today && hours * 60 + minutes > getCurrentMinutesInTurkey(now));
-}
 
 // Filter the name before limiting results: families can share a phone number.
 export async function findPatientVisits(input: {

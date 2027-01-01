@@ -92,3 +92,9 @@ export function getUtcRangeForTurkeyDate(dateStr: string) {
 export function dateToIsoDate(date: Date): string {
   return date.toISOString().slice(0, 10);
 }
+
+export function isUpcoming(date: string, time: string, now = new Date()) {
+  const today = getTodayDateInTurkey(now);
+  const [hours, minutes] = time.split(":").map(Number);
+  return date > today || (date === today && hours * 60 + minutes > getCurrentMinutesInTurkey(now));
+}
