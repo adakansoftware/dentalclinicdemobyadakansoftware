@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useEffect, useState } from "react";
+import { useActionState, useEffect, useRef, useState } from "react";
 import {
   cancelAppointmentByPhoneAction,
   createAppointmentAction,
@@ -52,6 +52,27 @@ export default function AppointmentClient({
 }: Props) {
   const { lang } = useLang();
 
+  const verification = useRef("");
+  useEffect(() => {
+    const capture = () => {
+      const token = /^#verify=([\w-]{32})$/.exec(window.location.hash)?.[1];
+      if (!token) return;
+      verification.current = token;
+      window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
+    };
+    capture();
+    window.addEventListener("hashchange", capture);
+    return () => window.removeEventListener("hashchange", capture);
+  }, []);
+
+  function verifiedForm(form: FormData) {
+    if (verification.current) {
+      form.set("verification", verification.current);
+      verification.current = "";
+    }
+    return form;
+  }
+
   const [step, setStep] = useState(
     preselectedServiceId ? (preselectedSpecialistId ? 3 : 2) : 1,
   );
@@ -74,11 +95,12 @@ export default function AppointmentClient({
     initialState,
   );
   const [cancelState, cancelFormAction, isCancelPending] = useActionState(
-    cancelAppointmentByPhoneAction,
+    (prev: ActionResult, form: FormData) => cancelAppointmentByPhoneAction(prev, verifiedForm(form)),
     cancelInitialState,
   );
   const [lookupState, lookupFormAction, isLookupPending] = useActionState(
-    lookupAppointmentsByPhoneAction,
+    (prev: ActionResult<PublicAppointmentLookupItem[]>, form: FormData) =>
+      lookupAppointmentsByPhoneAction(prev, verifiedForm(form)),
     lookupInitialState,
   );
 

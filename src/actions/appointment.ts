@@ -6,6 +6,7 @@ import {
   createAppointmentSchema,
   lookupAppointmentsSchema,
 } from "@/lib/action-schemas";
+import { requirePatientAccess } from "@/lib/patient-access";
 import { requireAdmin } from "@/lib/auth";
 import {
   cancelAppointmentByPhoneRecord,
@@ -285,6 +286,7 @@ export async function cancelAppointmentByPhoneAction(
       scope: "appointment-cancel",
       ttlMs: 20_000,
       values: [
+        Boolean(formData.get("verification")),
         String(formData.get("patientPhone") ?? ""),
         String(formData.get("date") ?? ""),
         String(formData.get("patientName") ?? ""),
@@ -320,6 +322,8 @@ export async function cancelAppointmentByPhoneAction(
   }
 
   try {
+    const error = await requirePatientAccess(parsed.data, formData.get("verification"));
+    if (error) return { success: false, error };
     const appointment = await cancelAppointmentByPhoneRecord({
       patientName,
       patientPhone,
@@ -403,7 +407,7 @@ export async function lookupAppointmentsByPhoneAction(
     replayProtection: {
       scope: "appointment-lookup",
       ttlMs: 10_000,
-      values: [String(formData.get("patientPhone") ?? ""), String(formData.get("patientName") ?? "")],
+      values: [Boolean(formData.get("verification")), String(formData.get("patientPhone") ?? ""), String(formData.get("patientName") ?? "")],
       duplicateErrorMessage: "Ayni sorgu kisa sure once yapildi. Lutfen tekrar deneyin.",
     },
     validationErrorMessage: "Istek dogrulanamadi. Lutfen formu tekrar gonderin.",
@@ -428,6 +432,8 @@ export async function lookupAppointmentsByPhoneAction(
   const today = getTodayDateInTurkey();
 
   try {
+    const error = await requirePatientAccess(parsed.data, formData.get("verification"));
+    if (error) return { success: false, error };
     const matches = await lookupAppointmentsByPhoneRecord({
       patientName,
       patientPhone,

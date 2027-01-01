@@ -74,7 +74,7 @@ export function buildCancellationMessage(
   return `Sayin ${patientName}, ${clinicName} kliniginde ${date} tarihinde saat ${time}'deki randevunuz iptal edilmistir. Bilgi: ${phone}`;
 }
 
-async function sendNetgsm(phone: string, message: string): Promise<string> {
+export async function sendNetgsm(phone: string, message: string): Promise<string> {
   const env = getEnv();
   const username = env.NETGSM_USERNAME ?? "";
   const password = env.NETGSM_PASSWORD ?? "";
