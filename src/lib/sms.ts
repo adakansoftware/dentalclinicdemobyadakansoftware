@@ -1,5 +1,5 @@
 import { normalizePatientPhone } from "@/lib/patient-phone";
-import type { Appointment, Prisma } from "@prisma/client";
+import type { Appointment, Prisma, SmsLog } from "@prisma/client";
 import { dateToIsoDate, getTomorrowDateInTurkey } from "@/lib/date";
 import { prisma } from "@/lib/prisma";
 import { getEnv } from "@/lib/env";
@@ -212,6 +212,13 @@ export async function enqueueStatusSms(
   appointment: Appointment,
   settings: { clinicName: string; phone: string }
 ) {
+  // Invalidate queued events on every transition, even if a later transition
+  // restores the same status before the worker wakes up.
+  await tx.smsLog.updateMany({
+    where: { appointmentId: appointment.id, status: { in: ["PENDING", "FAILED"] },
+      providerRef: { notIn: ["exhausted", "obsolete"] } },
+    data: { status: "FAILED", providerRef: "obsolete", errorMessage: "Appointment changed" },
+  });
   if (!SMS_ENABLED || !["CONFIRMED", "CANCELLED"].includes(appointment.status)) return;
   const confirmed = appointment.status === "CONFIRMED";
   const build = confirmed ? buildConfirmationMessage : buildCancellationMessage;
@@ -242,14 +249,40 @@ export async function sendSms(options: SmsOptions): Promise<boolean> {
   });
 }
 
-export async function processSmsOutbox(limit = 10): Promise<SmsOutboxResult> {
-  if (!SMS_ENABLED) return { processed: 0, sent: 0, failed: 0, skipped: 0 };
-  const candidateLogs = await prisma.smsLog.findMany({
-    where: { status: { in: ["PENDING", "FAILED"] }, providerRef: { notIn: ["exhausted", "obsolete"] } },
-    orderBy: { createdAt: "asc" },
-    take: Math.max(limit * 3, limit),
-  });
+// Skip cooling-down entries without letting a full page hide ready messages.
+// Seek by the stable order rather than offset, since other workers update this queue.
+async function runnableMessages(limit: number) {
+  const ready: Array<SmsLog & { status: "PENDING" | "FAILED" }> = [];
+  const pageSize = Math.max(limit * 3, 24);
+  const now = Date.now();
+  let after: Pick<SmsLog, "createdAt" | "id"> | undefined;
+  while (ready.length < limit) {
+    const page: SmsLog[] = await prisma.smsLog.findMany({
+      where: {
+        status: { in: ["PENDING", "FAILED"] },
+        providerRef: { notIn: ["exhausted", "obsolete"] },
+        createdAt: { lte: new Date(now) },
+        ...(after ? { OR: [
+          { createdAt: { gt: after.createdAt } },
+          { createdAt: after.createdAt, id: { gt: after.id } },
+        ] } : {}),
+      },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      take: pageSize,
+    });
+    for (const log of page) {
+      if ((log.status === "PENDING" || log.status === "FAILED") && shouldRetrySmsLog(log.providerRef, now)) {
+        ready.push({ ...log, status: log.status });
+        if (ready.length === limit) break;
+      }
+    }
+    if (page.length < pageSize) break;
+    after = page[page.length - 1];
+  }
+  return ready;
+}
 
+export async function processSmsOutbox(limit = 10): Promise<SmsOutboxResult> {
   const result: SmsOutboxResult = {
     processed: 0,
     sent: 0,
@@ -257,15 +290,8 @@ export async function processSmsOutbox(limit = 10): Promise<SmsOutboxResult> {
     skipped: 0,
   };
 
-  const now = Date.now();
-  const runnableLogs = candidateLogs
-    .filter(
-      (log): log is typeof log & { status: "PENDING" | "FAILED" } =>
-        (log.status === "PENDING" || log.status === "FAILED") && shouldRetrySmsLog(log.providerRef, now)
-    )
-    .slice(0, limit);
-
-  for (const log of runnableLogs) {
+  if (!SMS_ENABLED || limit <= 0) return result;
+  for (const log of await runnableMessages(limit)) {
     const claimMarker = await claimSmsLog(
       {
         id: log.id,
@@ -283,7 +309,11 @@ export async function processSmsOutbox(limit = 10): Promise<SmsOutboxResult> {
 
     const expected = log.type === "CANCELLATION" ? "CANCELLED" : "CONFIRMED";
     const current = await prisma.appointment.findUnique({
-      where: { id: log.appointmentId }, select: { status: true, date: true },
+      where: {
+        id: log.appointmentId,
+        smsLogs: { some: { id: log.id, providerRef: claimMarker } },
+      },
+      select: { status: true, date: true },
     });
     if (current?.status !== expected ||
         (log.type === "REMINDER" && dateToIsoDate(current.date) !== getTomorrowDateInTurkey())) {

@@ -43,8 +43,14 @@ async function main() {
     await assert.rejects(insert("09:45", "10:15"), /appointment_active_no_overlap/);
     await insert(row.endTime, "11:00");
     await updateAppointmentStatusRecord({ id: row.id, status: "CONFIRMED", adminId: "test-admin" });
+    const queued = await prisma.smsLog.create({
+      data: { appointmentId: row.id, type: "CONFIRMATION", phone: patient.patientPhone, message: "test" },
+    });
     await updateAppointmentStatusRecord({ id: row.id, status: "CONFIRMED", adminId: "test-admin", adminNote: "test" });
+    const message = () => prisma.smsLog.findUniqueOrThrow({ where: { id: queued.id } });
+    assert.equal((await message()).status, "PENDING");
     await updateAppointmentStatusRecord({ id: row.id, status: "CANCELLED", adminId: "test-admin" });
+    assert.equal((await message()).providerRef, "obsolete");
     const history = await prisma.appointmentHistory.findMany({
       where: { appointmentId: row.id }, orderBy: { id: "asc" },
       select: { previousStatus: true, nextStatus: true, actor: true, adminId: true },

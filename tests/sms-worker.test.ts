@@ -63,3 +63,16 @@ test("an invalid provider acknowledgment cannot mark a message sent", async () =
   fetchMock.mockResolvedValue({ ok: true, json: async () => ({ code: "00" }) });
   await expect(sendNetgsm("05551112233", "private")).rejects.toThrow("acknowledge");
 });
+
+test("a page of deferred retries does not hide a ready message with the same timestamp", async () => {
+  const createdAt = new Date();
+  const waiting = Array.from({ length: 24 }, (_, i) => ({
+    id: String(i).padStart(2, "0"), status: "FAILED", createdAt,
+    providerRef: "retry:1:" + createdAt.getTime(),
+  }));
+  db.smsLog.findMany.mockResolvedValueOnce(waiting);
+  fetchMock.mockResolvedValue({ ok: true, json: async () => ({ code: "00", jobid: 42 }) });
+  expect((await processSmsOutbox(1)).sent).toBe(1);
+  expect(db.smsLog.findMany.mock.calls[1][0].where.OR[1]).toEqual({ createdAt, id: { gt: "23" } });
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+});
