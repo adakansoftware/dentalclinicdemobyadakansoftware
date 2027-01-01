@@ -2,6 +2,38 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright";
+import bcrypt from "bcryptjs";
+
+async function checkAdminSession(page, prisma, base) {
+  const password = randomUUID() + "Aa1!";
+  const admin = await prisma.adminUser.create({
+    data: { email: randomUUID() + "@example.invalid", name: "Browser test",
+      passwordHash: await bcrypt.hash(password, 12) },
+  });
+  try {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto(base + "/admin/login", { waitUntil: "networkidle" });
+    await page.locator('[name=email]').fill(admin.email);
+    await page.locator('[name=password]').fill(password);
+    await delay(1500);
+    await page.locator('form button[type=submit]').click();
+    await page.waitForURL(base + "/admin");
+    const where = { adminId: admin.id };
+    const aged = await prisma.adminSession.updateMany({
+      where, data: { createdAt: new Date(Date.now() - 25 * 3600000) },
+    });
+    assert.equal(aged.count, 1);
+    await page.goto(base + "/admin/appointments", { waitUntil: "networkidle" });
+    await page.locator("button.admin-sidebar-link[type=submit]").click();
+    await page.waitForURL(base + "/admin/login");
+    assert.equal(await prisma.adminSession.count({ where }), 0);
+    await page.goto(base + "/admin/appointments");
+    await page.waitForURL(base + "/admin/login");
+    console.log("Browser admin login, aged session, logout and access revocation passed.");
+  } finally {
+    await prisma.adminUser.delete({ where: { id: admin.id } });
+  }
+}
 
 // The smoke runner supplies its isolated Prisma client and loopback Next server.
 export async function testBookingBrowser(prisma, base) {
@@ -51,6 +83,7 @@ export async function testBookingBrowser(prisma, base) {
     for (const time of ["09:00", "09:30", "10:00"]) {
       assert.equal(await step.getByRole("button", { name: time, exact: true }).isDisabled(), time !== "10:00");
     }
+    await checkAdminSession(page, prisma, base);
     assert.deepEqual(errors, []);
     console.log("Browser booking passed: 60-minute treatment, history, mobile availability.");
   } finally {
