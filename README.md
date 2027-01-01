@@ -141,6 +141,28 @@ npm run build
 npm run test:smoke
 ```
 
+## Continuous checks and recovery drill
+
+The Clinic checks workflow runs on pushes, pull requests and manual dispatch.
+It uses disposable PostgreSQL databases and generated credentials. It never
+deploys the application or connects to the clinic database.
+
+For a local browser run, set SMOKE_PORT to 3418 and both NEXT_PUBLIC_APP_URL
+and NEXT_PUBLIC_SITE_URL to http://127.0.0.1:3418 before the build. Use the
+isolated seeded database described above, with both Turnstile keys unset.
+Run `npx playwright install chromium`, `npm run build` and `npm run test:browser`.
+Alternatively set TEST_BROWSER_CHANNEL to chrome for an installed Chrome.
+The browser creates a synthetic booking and removes only that booking.
+
+The CI restore drill archives the test database, restores into a fresh database,
+compares all application tables, and reruns booking integration tests on the copy.
+For an independent rehearsal set TEST_DATABASE_URL and RESTORE_DATABASE_URL to
+distinct local clinic_test connections. Stop test writes during the comparison.
+Run `node scripts/verify-restore.mjs` before any writes to the restored copy.
+The comparison loads disposable fixtures into memory. Do not use it on patient
+data. Production backup schedules, retention and recovery access must be checked
+separately with the hosting provider.
+
 ## Health Endpoint
 
 `/api/health` now reports more than simple uptime.
