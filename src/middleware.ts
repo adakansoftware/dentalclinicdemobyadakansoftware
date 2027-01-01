@@ -51,7 +51,7 @@ function buildCsp(request: NextRequest) {
 function getRateLimitPolicy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
-  if (pathname.startsWith("/api/cron/reminders")) {
+  if (pathname.startsWith("/api/cron/")) {
     return { scope: "mw-cron", limit: 12, windowMs: 60 * 1000 };
   }
 
@@ -98,7 +98,7 @@ function isAdminPath(pathname: string) {
 }
 
 function isInternalProtectedPath(pathname: string) {
-  return pathname.startsWith("/api/cron/reminders") || pathname.startsWith("/api/health");
+  return pathname.startsWith("/api/cron/") || pathname.startsWith("/api/health");
 }
 
 export function middleware(request: NextRequest) {
