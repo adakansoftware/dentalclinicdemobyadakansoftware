@@ -1,21 +1,25 @@
 "use server";
 
+import { isCalendarDate } from "@/lib/date";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { runAdminMutation } from "@/lib/admin-mutation";
-import { dateOnlyToDbDate } from "@/lib/date";
+import { lockSchedule, hasConflictingActiveAppointment } from "@/lib/appointment-conflicts";
+import { dateOnlyToDbDate, getTodayDateInTurkey } from "@/lib/date";
 import { recordIdSchema, sanitizeTextareaInput } from "@/lib/input";
 import type { ActionResult } from "@/types";
 
-const timeSchema = z.string().regex(/^\d{2}:\d{2}$/);
+class ScheduleConflict extends Error {}
+
+const timeSchema = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/);
 
 const workingHourSchema = z
   .object({
     specialistId: recordIdSchema,
-    dayOfWeek: z.coerce.number().min(0).max(6),
+    dayOfWeek: z.coerce.number().int().min(0).max(6),
     startTime: timeSchema,
     endTime: timeSchema,
-    slotMinutes: z.coerce.number().min(15).max(120),
+    slotMinutes: z.coerce.number().int().min(15).max(120),
     isOpen: z.string().transform((v) => v === "true"),
   })
   .refine((data) => !data.isOpen || data.startTime < data.endTime, {
@@ -43,10 +47,24 @@ export async function upsertWorkingHourAction(_prev: ActionResult, formData: For
     route: "action:upsertWorkingHour",
     event: "working_hour_upserted",
     execute: async () => {
-      await prisma.workingHour.upsert({
-        where: { specialistId_dayOfWeek: { specialistId, dayOfWeek } },
-        update: rest,
-        create: { specialistId, dayOfWeek, ...rest },
+      await prisma.$transaction(async (tx) => {
+        await lockSchedule(tx, specialistId);
+        const upcoming = await tx.appointment.findMany({
+          where: {
+            specialistId, status: { in: ["PENDING", "CONFIRMED"] },
+            date: { gte: dateOnlyToDbDate(getTodayDateInTurkey()) },
+          },
+          select: { date: true, startTime: true, endTime: true },
+        });
+        if (upcoming.some(a => a.date.getUTCDay() === dayOfWeek &&
+          (!rest.isOpen || a.startTime < rest.startTime || a.endTime > rest.endTime))) {
+          throw new ScheduleConflict();
+        }
+        await tx.workingHour.upsert({
+          where: { specialistId_dayOfWeek: { specialistId, dayOfWeek } },
+          update: rest,
+          create: { specialistId, dayOfWeek, ...rest },
+        });
       });
 
       return {
@@ -58,14 +76,14 @@ export async function upsertWorkingHourAction(_prev: ActionResult, formData: For
         revalidate: ["/admin/working-hours"],
       };
     },
-    getErrorMessage: () => "Calisma saati kaydedilemedi",
+    getErrorMessage: (error) => error instanceof ScheduleConflict ? "Aktif randevu ile çakışıyor." : "Calisma saati kaydedilemedi",
   });
 }
 
 const blockedSlotSchema = z
   .object({
     specialistId: recordIdSchema,
-    date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    date: z.string().refine(isCalendarDate),
     startTime: timeSchema,
     endTime: timeSchema,
     reason: z.string().trim().max(200).transform(sanitizeTextareaInput).optional(),
@@ -92,14 +110,12 @@ export async function createBlockedSlotAction(_prev: ActionResult, formData: For
     route: "action:createBlockedSlot",
     event: "blocked_slot_created",
     execute: async () => {
-      await prisma.blockedSlot.create({
-        data: {
-          specialistId: parsed.data.specialistId,
-          date: dateOnlyToDbDate(parsed.data.date),
-          startTime: parsed.data.startTime,
-          endTime: parsed.data.endTime,
-          reason: parsed.data.reason ?? "",
-        },
+      await prisma.$transaction(async (tx) => {
+        await lockSchedule(tx, parsed.data.specialistId);
+        if (await hasConflictingActiveAppointment(tx, parsed.data)) throw new ScheduleConflict();
+        await tx.blockedSlot.create({
+          data: { ...parsed.data, date: dateOnlyToDbDate(parsed.data.date), reason: parsed.data.reason ?? "" },
+        });
       });
 
       return {
@@ -112,7 +128,7 @@ export async function createBlockedSlotAction(_prev: ActionResult, formData: For
         revalidate: ["/admin/blocked-slots"],
       };
     },
-    getErrorMessage: () => "Bloke saat olusturulamadi",
+    getErrorMessage: (error) => error instanceof ScheduleConflict ? "Aktif randevu ile çakışıyor." : "Bloke saat olusturulamadi",
   });
 }
 

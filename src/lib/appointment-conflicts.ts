@@ -55,3 +55,8 @@ export async function hasConflictingActiveAppointment(
 
   return Boolean(conflict);
 }
+
+export async function lockSchedule(tx: Prisma.TransactionClient, specialistId: string) {
+  const key = "schedule:" + specialistId;
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))`;
+}
