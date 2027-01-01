@@ -100,7 +100,7 @@ export async function GET(request: Request) {
   }
 
   const tomorrowDate = getTomorrowDateInTurkey();
-  const tomorrow = getUtcRangeForTurkeyDate(tomorrowDate);
+  const tomorrow = dateOnlyToDbDate(tomorrowDate);
   const leaseOwner = requestId;
   const leaseKey = `cron-reminders:${tomorrowDate}`;
   const lease = await claimDistributedLease(leaseKey, 10 * 60 * 1000, leaseOwner, "cron-reminders");
@@ -160,13 +160,13 @@ export async function GET(request: Request) {
           settings.phone
         );
 
-        await sendSms({
+        const queued = await sendSms({
           phone: apt.patientPhone,
           message,
           appointmentId: apt.id,
           type: "REMINDER",
         });
-        enqueued++;
+        if (queued) enqueued++;
       } catch (err) {
         logEvent({
           level: "error",
@@ -183,7 +183,7 @@ export async function GET(request: Request) {
       }
     }
 
-    const outboxResult = await processSmsOutbox(Math.max(enqueued, 10));
+    const outboxResult = await processSmsOutbox(5);
 
     const durationMs = getDurationMs(startedAt);
 
