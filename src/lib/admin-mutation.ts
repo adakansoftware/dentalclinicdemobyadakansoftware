@@ -26,7 +26,7 @@ interface AdminMutationResult<T = unknown> {
 interface RunAdminMutationOptions<T = unknown> {
   route: string;
   event: string;
-  execute: () => Promise<AdminMutationResult<T>>;
+  execute: (adminId: string) => Promise<AdminMutationResult<T>>;
   getErrorMessage?: (error: unknown) => string;
   requireStepUp?: boolean;
   stepUpPassword?: string;
@@ -123,7 +123,7 @@ export async function runAdminMutation<T = unknown>(
       () =>
         runWithConcurrencyLimit("admin-mutations-global", 8, () =>
           runWithConcurrencyLimit(`admin-mutation-route:${options.route}`, 2, () =>
-            runWithTimeout(12_000, () => options.execute())
+            runWithTimeout(12_000, () => options.execute(admin.id))
           )
         )
     );

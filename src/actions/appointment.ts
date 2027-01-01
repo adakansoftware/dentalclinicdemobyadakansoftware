@@ -7,7 +7,6 @@ import {
   lookupAppointmentsSchema,
 } from "@/lib/action-schemas";
 import { requirePatientAccess } from "@/lib/patient-access";
-import { requireAdmin } from "@/lib/auth";
 import {
   cancelAppointmentByPhoneRecord,
   createAppointmentRecord,
@@ -161,97 +160,40 @@ export async function updateAppointmentStatusAction(_prev: ActionResult, formDat
     return { success: false, error: parsed.error.errors[0]?.message ?? "Hata" };
   }
 
-  try {
-    const requiresStepUp = parsed.data.status === "CANCELLED" || parsed.data.status === "COMPLETED";
-    if (!requiresStepUp) {
-      await requireAdmin();
-    }
-
-    const replayKey = buildActionReplayKey("admin-appointment-status", [
-      parsed.data.id,
-      parsed.data.status,
-      parsed.data.adminNote ?? "",
-    ]);
-    const replayClaim = await claimActionReplayAsync(replayKey, 15_000);
-    if (replayClaim.duplicate) {
-      return { success: false, error: "Bu durum guncellemesi zaten alindi. Lutfen tekrar denemeyin." };
-    }
-
-    const mutationResult = requiresStepUp
-      ? await runAdminMutation({
-          route: "action:updateAppointmentStatus",
-          event: "appointment_status_updated_admin",
-          requireStepUp: true,
-          stepUpPassword: String(formData.get("stepUpPassword") ?? ""),
-          execute: async () => {
-            const result = await updateAppointmentStatusRecord({
-              id: parsed.data.id,
-              status: parsed.data.status,
-              adminNote: parsed.data.adminNote ?? "",
-            });
-
-            return {
-              data: result,
-              meta: {
-                appointmentId: parsed.data.id,
-                previousStatus: result.previousAppointment.status,
-                nextStatus: result.updatedAppointment.status,
-              },
-              revalidate: ["/admin/appointments"],
-            };
-          },
-          getErrorMessage: () => "Randevu guncellenemedi",
-        })
-      : ({
-          success: true,
-          data: await updateAppointmentStatusRecord({
-            id: parsed.data.id,
-            status: parsed.data.status,
-            adminNote: parsed.data.adminNote ?? "",
-          }),
-        } satisfies ActionResult<Awaited<ReturnType<typeof updateAppointmentStatusRecord>>>);
-
-    if (!mutationResult.success || !mutationResult.data) {
-      return mutationResult;
-    }
-
-    const { previousAppointment, updatedAppointment } = mutationResult.data;
-
-    if (updatedAppointment.status !== previousAppointment.status) {
-      void kickSmsOutboxProcessing().catch(() => undefined);
-    }
-
-    logEvent({
-      event: "appointment_status_updated",
-      route: "action:updateAppointmentStatus",
-      meta: {
-        appointmentId: parsed.data.id,
-        previousStatus: previousAppointment.status,
-        nextStatus: updatedAppointment.status,
-      },
-    });
-
-    if (!requiresStepUp) {
-      revalidatePath("/admin/appointments");
-    }
-    return { success: true };
-  } catch (error) {
-    if (isBackendError(error, "APPOINTMENT_NOT_FOUND")) {
-      return { success: false, error: "Randevu bulunamadi" };
-    }
-
-    if (isBackendError(error, "APPOINTMENT_STATUS_CONFLICT")) {
+  const { id, status, adminNote } = parsed.data;
+  const result = await runAdminMutation({
+    route: "action:updateAppointmentStatus",
+    event: "appointment_status_updated_admin",
+    requireStepUp: status === "CANCELLED" || status === "COMPLETED",
+    stepUpPassword: String(formData.get("stepUpPassword") ?? ""),
+    execute: async (adminId) => {
+      const key = buildActionReplayKey("admin-appointment-status", [adminId, id, status, adminNote]);
+      if ((await claimActionReplayAsync(key, 15_000)).duplicate) {
+        throw new Error("DUPLICATE_APPOINTMENT_UPDATE");
+      }
+      const { previousAppointment, updatedAppointment } = await updateAppointmentStatusRecord({
+        id, status, adminNote,
+      });
+      if (previousAppointment.status !== updatedAppointment.status) {
+        void kickSmsOutboxProcessing().catch(() => undefined);
+      }
       return {
-        success: false,
-        error:
-          parsed.data.status === "PENDING" || parsed.data.status === "CONFIRMED"
-            ? "Bu uzman icin ayni tarih ve saatte baska aktif bir randevu zaten bulunuyor."
-            : "Bu randevu durumu icin secilen gecis desteklenmiyor.",
+        meta: { appointmentId: id, previousStatus: previousAppointment.status, nextStatus: status },
+        revalidate: ["/admin/appointments", "/admin"],
       };
-    }
-
-    throw error;
-  }
+    },
+    getErrorMessage: (error) => {
+      if (isBackendError(error, "APPOINTMENT_NOT_FOUND")) return "Randevu bulunamadı.";
+      if (isBackendError(error, "APPOINTMENT_STATUS_CONFLICT")) {
+        return "Randevu veya takvim değişti. Güncel durumu kontrol edin.";
+      }
+      if (error instanceof Error && error.message === "DUPLICATE_APPOINTMENT_UPDATE") {
+        return "Bu işlem zaten alındı. Lütfen kısa bir süre bekleyin.";
+      }
+      return "Randevu güncellenemedi.";
+    },
+  });
+  return result;
 }
 
 export async function getAvailableSlotsAction(specialistId: string, date: string, serviceId: string): Promise<TimeSlot[]> {
