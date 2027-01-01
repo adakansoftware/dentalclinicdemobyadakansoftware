@@ -182,7 +182,7 @@ export async function GET(request: Request) {
       }
     }
 
-    const outboxResult = await processSmsOutbox(Math.max(enqueued, 1));
+    const outboxResult = await processSmsOutbox(Math.max(enqueued, 10));
 
     const durationMs = getDurationMs(startedAt);
 

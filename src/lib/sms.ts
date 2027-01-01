@@ -1,3 +1,5 @@
+import type { Appointment, Prisma } from "@prisma/client";
+import { dateToIsoDate, getTomorrowDateInTurkey } from "@/lib/date";
 import { prisma } from "@/lib/prisma";
 import { getEnv } from "@/lib/env";
 import { logEvent } from "@/lib/observability";
@@ -87,7 +89,7 @@ async function sendNetgsm(phone: string, message: string): Promise<string> {
   url.searchParams.set("message", message);
   url.searchParams.set("msgheader", header);
 
-  const response = await fetch(url.toString(), { cache: "no-store" });
+  const response = await fetch(url.toString(), { cache: "no-store", signal: AbortSignal.timeout(10000) });
   const text = await response.text();
   const parts = text.trim().split(" ");
   const code = parts[0];
@@ -103,8 +105,8 @@ const smsOutboxRuntime = globalThis as typeof globalThis & {
   __adakanSmsOutboxPromise?: Promise<SmsOutboxResult> | null;
 };
 
-function buildProcessingMarker(now = Date.now()) {
-  return `${SMS_PROCESSING_PREFIX}${now}`;
+function buildProcessingMarker(attempts: number, now = Date.now()) {
+  return `${SMS_PROCESSING_PREFIX}${attempts}:${now}`;
 }
 
 function buildRetryMarker(attempts: number, now = Date.now()) {
@@ -118,10 +120,11 @@ export function getSmsRetryState(providerRef: string | null | undefined): SmsRet
   }
 
   if (value.startsWith(SMS_PROCESSING_PREFIX)) {
-    const timestamp = Number(value.slice(SMS_PROCESSING_PREFIX.length));
+    const parts = value.slice(SMS_PROCESSING_PREFIX.length).split(":");
+    const timestamp = Number(parts.pop());
     return {
       kind: "processing",
-      attempts: 0,
+      attempts: Number(parts[0]) || 0,
       timestamp: Number.isFinite(timestamp) ? timestamp : null,
     };
   }
@@ -159,7 +162,7 @@ function shouldRetrySmsLog(providerRef: string | null | undefined, now = Date.no
 }
 
 async function claimSmsLog(log: { id: string; status: "PENDING" | "FAILED"; providerRef: string }, now = Date.now()) {
-  const nextMarker = buildProcessingMarker(now);
+  const nextMarker = buildProcessingMarker(getSmsRetryState(log.providerRef).attempts, now);
   const claimed = await prisma.smsLog.updateMany({
     where: {
       id: log.id,
@@ -194,26 +197,46 @@ async function finalizeSmsLogFailure(logId: string, errorMessage: string) {
     select: { providerRef: true },
   });
   const previous = getSmsRetryState(existing?.providerRef);
-  const attempts = previous.kind === "processing" ? Math.max(previous.attempts, 0) + 1 : previous.attempts + 1;
+  const attempts = previous.attempts + 1;
 
   await prisma.smsLog.update({
     where: { id: logId },
     data: {
       status: "FAILED",
       errorMessage,
-      providerRef: buildRetryMarker(attempts),
+      providerRef: attempts >= SMS_MAX_RETRY_ATTEMPTS ? "exhausted" : buildRetryMarker(attempts),
+    },
+  });
+}
+
+export async function enqueueStatusSms(
+  tx: Prisma.TransactionClient,
+  appointment: Appointment,
+  settings: { clinicName: string; phone: string }
+) {
+  if (!SMS_ENABLED || !["CONFIRMED", "CANCELLED"].includes(appointment.status)) return;
+  const confirmed = appointment.status === "CONFIRMED";
+  const build = confirmed ? buildConfirmationMessage : buildCancellationMessage;
+  await tx.smsLog.create({
+    data: {
+      appointmentId: appointment.id,
+      phone: appointment.patientPhone,
+      type: confirmed ? "CONFIRMATION" : "CANCELLATION",
+      message: build(appointment.patientLanguage, appointment.patientName,
+        dateToIsoDate(appointment.date), appointment.startTime, settings.clinicName, settings.phone),
     },
   });
 }
 
 export async function sendSms(options: SmsOptions): Promise<void> {
+  if (!SMS_ENABLED) return;
   const { phone, message, appointmentId, type } = options;
 
   const existing = await prisma.smsLog.findFirst({
     where: {
       appointmentId,
       type,
-      status: { in: ["PENDING", "SENT"] },
+      status: { in: ["PENDING", "SENT", "FAILED"] },
     },
     orderBy: { createdAt: "desc" },
   });
@@ -230,12 +253,14 @@ export async function sendSms(options: SmsOptions): Promise<void> {
     });
   }
 
-  void kickSmsOutboxProcessing();
+
 }
 
 export async function processSmsOutbox(limit = 10): Promise<SmsOutboxResult> {
+  if (!SMS_ENABLED) return { processed: 0, sent: 0, failed: 0, skipped: 0 };
   const candidateLogs = await prisma.smsLog.findMany({
-    where: { status: { in: ["PENDING", "FAILED"] } },
+    where: { status: { in: ["PENDING", "FAILED"] }, providerRef: { notIn: ["exhausted", "obsolete"] } },
+    include: { appointment: { select: { status: true, date: true } } },
     orderBy: { createdAt: "asc" },
     take: Math.max(limit * 3, limit),
   });
@@ -271,18 +296,13 @@ export async function processSmsOutbox(limit = 10): Promise<SmsOutboxResult> {
 
     result.processed++;
 
-    if (!SMS_ENABLED) {
-      logEvent({
-        event: "sms_skipped_disabled",
-        route: "lib:sms",
-        meta: {
-          appointmentId: log.appointmentId,
-          type: log.type,
-          phone: log.phone,
-        },
+    const expected = log.type === "CANCELLATION" ? "CANCELLED" : "CONFIRMED";
+    if (log.appointment.status !== expected ||
+        (log.type === "REMINDER" && dateToIsoDate(log.appointment.date) !== getTomorrowDateInTurkey())) {
+      await prisma.smsLog.updateMany({
+        where: { id: log.id, providerRef: claimMarker },
+        data: { status: "FAILED", providerRef: "obsolete", errorMessage: "Appointment changed" },
       });
-
-      await finalizeSmsLogSuccess(log.id, "disabled");
       result.skipped++;
       continue;
     }
