@@ -44,7 +44,7 @@ export async function getAvailableSlotsFromDb(
   specialistId: string,
   dateStr: string,
   serviceId?: string,
-  excludeId?: string
+  existing?: { id: string; startTime: string; endTime: string }
 ): Promise<TimeSlot[]> {
   if (!isBookingDate(dateStr)) return [];
   const dayOfWeek = getDayOfWeekFromDate(dateStr);
@@ -79,7 +79,7 @@ export async function getAvailableSlotsFromDb(
         specialistId,
         date: dbDate,
         status: { in: ["PENDING", "CONFIRMED"] },
-        ...(excludeId ? { id: { not: excludeId } } : {}),
+        ...(existing ? { id: { not: existing.id } } : {}),
       },
     }),
   ]);
@@ -88,7 +88,10 @@ export async function getAvailableSlotsFromDb(
   const endMin = timeToMinutes(workingHour.endTime);
   const slotMin = workingHour.slotMinutes;
 
-  const duration = assignment?.service.durationMinutes ?? slotMin;
+  const minimum = assignment?.service.durationMinutes ?? slotMin;
+  // A shorter service or a new scheduling grid must not shrink a reserved visit.
+  const duration = existing ? timeToMinutes(existing.endTime) - timeToMinutes(existing.startTime) : minimum;
+  if (duration < minimum) return [];
   if (duration <= 0 || slotMin <= 0 || endMin <= startMin) {
     return [];
   }
@@ -100,7 +103,10 @@ export async function getAvailableSlotsFromDb(
 
   const slots: TimeSlot[] = [];
 
-  for (let start = startMin; start + duration <= endMin; start += slotMin) {
+  const first = existing ? timeToMinutes(existing.startTime) : startMin;
+  if (first < startMin) return [];
+  for (let start = first; start + duration <= endMin; start += slotMin) {
+    if (existing && start !== first) break;
     const end = start + duration;
     const startTime = minutesToTime(start);
     const endTime = minutesToTime(end);

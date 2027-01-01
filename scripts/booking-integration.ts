@@ -62,6 +62,23 @@ async function main() {
       where: { appointmentId: cancelled?.id, actor: "PATIENT", nextStatus: "CANCELLED" },
     }), 1);
     await book(row.startTime, row.endTime);
+    const legacy = await book("14:00", "15:00");
+    const confirm = () => updateAppointmentStatusRecord({
+      id: legacy.id, status: "CONFIRMED", adminId: "test-admin",
+    });
+    await prisma.service.update({ where: { id }, data: { durationMinutes: 90 } });
+    await assert.rejects(confirm(), { code: "APPOINTMENT_STATUS_CONFLICT" });
+    await prisma.service.update({ where: { id }, data: { durationMinutes: 30 } });
+    await prisma.workingHour.updateMany({ where: { specialistId: id }, data: { slotMinutes: 50 } });
+    const block = await prisma.blockedSlot.create({
+      data: { specialistId: id, date: legacy.date, startTime: "14:45", endTime: "15:00", reason: "test" },
+    });
+    await assert.rejects(confirm(), { code: "APPOINTMENT_STATUS_CONFLICT" });
+    await prisma.blockedSlot.delete({ where: { id: block.id } });
+    const confirmed = await confirm();
+    assert.equal(confirmed.updatedAppointment.endTime, "15:00");
+    assert.equal(await prisma.appointmentHistory.count({ where: { appointmentId: legacy.id } }), 2);
+    console.log("History, phone variants, blocked intervals and legacy durations passed.");
     console.log("50 concurrent requests: 1 accepted, 49 conflicts. DB overlap, adjacency and cancellation passed.");
   } finally {
     await prisma.appointment.deleteMany({ where: { specialistId: id } });

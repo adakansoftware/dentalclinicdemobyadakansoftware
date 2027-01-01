@@ -116,7 +116,7 @@ export async function updateAppointmentStatusRecord(input: UpdateAppointmentStat
     const changed = appointment.status !== input.status;
     if (changed && (input.status === "PENDING" || input.status === "CONFIRMED")) {
       const slots = await getAvailableSlotsFromDb(
-        tx, appointment.specialistId, dateToIsoDate(appointment.date), appointment.serviceId, appointment.id
+        tx, appointment.specialistId, dateToIsoDate(appointment.date), appointment.serviceId, appointment
       );
       if (!slots.some(slot => slot.available && slot.startTime === appointment.startTime &&
         slot.endTime === appointment.endTime)) {
