@@ -30,7 +30,7 @@ function sanitizeMetaValue(value: unknown): unknown {
 }
 
 function sanitizeMeta(meta: Record<string, unknown>) {
-  const blockedKeyPattern = /(token|secret|password|authorization|cookie|phone|email)/i;
+  const blockedKeyPattern = /(token|secret|password|authorization|cookie|phone|email|patient|name|note|complaint|message|stack|payload|body|address|^error$)/i;
 
   return Object.fromEntries(
     Object.entries(meta).map(([key, value]) => [
@@ -47,7 +47,9 @@ export function logEvent({ level = "info", event, requestId, route, message, met
     event,
     requestId,
     route,
-    message,
+    // Exceptions can include a complete failing database row. Keep the event
+    // and request identifiers for diagnosis without serializing free text.
+    message: message === undefined ? undefined : "[redacted]",
     meta: sanitizeMeta(meta),
   };
 

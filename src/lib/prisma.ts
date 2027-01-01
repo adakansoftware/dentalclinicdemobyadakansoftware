@@ -53,7 +53,8 @@ export const prisma =
         url: getRuntimeDatabaseUrl(),
       },
     },
-    log: process.env.NODE_ENV === "development" ? ["query", "error", "warn"] : ["error"],
+    // Raw Prisma diagnostics can contain patient data from failed writes.
+    log: [],
   });
 
 if (process.env.NODE_ENV !== "production") {
