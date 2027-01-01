@@ -116,6 +116,9 @@ model Appointment {
   createdAt       DateTime          @default(now())
   updatedAt       DateTime          @updatedAt
   smsLogs         SmsLog[]
+
+  @@index([date, patientPhone, status], map: "appointment_lookup_phone_date_idx")
+  @@index([specialistId, date, status], map: "appointment_lookup_specialist_date_idx")
 }
 
 model WorkingHour {
