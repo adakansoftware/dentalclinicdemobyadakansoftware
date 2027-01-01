@@ -26,6 +26,41 @@ async function main() {
       workingHours: { create: { dayOfWeek: getDayOfWeekFromDate(date), startTime: "08:00", endTime: "17:00" } } } });
     const book = (startTime: string, endTime: string) =>
       createAppointmentRecord({ ...patient, date, startTime, endTime });
+    // Use a distinct patient to race both cancellation paths for the same visit.
+    const racePatient = { ...patient, patientName: randomUUID() };
+    const race = await createAppointmentRecord({
+      ...racePatient, date, startTime: "11:00", endTime: "12:00",
+    });
+    const attemptsToCancel = await Promise.allSettled([
+      cancelAppointmentByPhoneRecord({ ...racePatient, date, targetId: race.id, targetVersion: race.updatedAt }),
+      updateAppointmentStatusRecord({ id: race.id, status: "CANCELLED", adminId: "test-admin" }),
+    ]);
+    for (const result of attemptsToCancel) {
+      if (result.status === "rejected") {
+        assert.ok(["APPOINTMENT_CANCEL_CONFLICT", "APPOINTMENT_STATUS_CONFLICT"].includes(result.reason.code));
+      }
+    }
+    const transitions = await prisma.appointmentHistory.findMany({
+      where: { appointmentId: race.id }, orderBy: { id: "asc" }, select: { nextStatus: true },
+    });
+    assert.deepEqual(transitions.map(t => t.nextStatus), ["PENDING", "CANCELLED"]);
+    assert.equal((await prisma.appointment.findUniqueOrThrow({ where: { id: race.id } })).status, "CANCELLED");
+
+    // Exercise the actual history_actor CHECK after a successful status UPDATE.
+    const rollback = await book("12:00", "13:00");
+    await assert.rejects(updateAppointmentStatusRecord({
+      id: rollback.id, status: "CONFIRMED",
+      // @ts-expect-error deliberately invalid actor to check transactional rollback
+      adminId: null,
+    }), /history_actor/);
+    const untouched = await prisma.appointment.findUniqueOrThrow({
+      where: { id: rollback.id }, include: { history: true, smsLogs: true },
+    });
+    assert.equal(untouched.status, "PENDING");
+    assert.equal(untouched.history.length, 1);
+    assert.equal(untouched.smsLogs.length, 0);
+    await updateAppointmentStatusRecord({ id: rollback.id, status: "CANCELLED", adminId: "test-admin" });
+    console.log("Concurrent cancellation and failed history write rollback passed.");
     const yesterday = dateOnlyToDbDate(date);
     yesterday.setUTCDate(yesterday.getUTCDate() - 1);
     await prisma.appointment.create({
