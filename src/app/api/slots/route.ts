@@ -1,8 +1,9 @@
+import { isCalendarDate } from "@/lib/date";
 import { z } from "zod";
 import { getAvailableSlotsWithMeta } from "@/lib/slots";
 import { getRequestIdFromHeaders, isAllowedBrowserOrigin } from "@/lib/api-security";
 import { jsonError, jsonOk } from "@/lib/api-response";
-import { compareDateStrings, getTodayDateInTurkey } from "@/lib/date";
+import { compareDateStrings, getTodayDateInTurkey, isBookingDate } from "@/lib/date";
 import { buildRequestFingerprintFromHeaders, getRateLimitDecisionByKeyAsync } from "@/lib/security";
 import { buildIpRateLimitKeyFromHeaders } from "@/lib/security-core";
 import { getSuspicionDecisionAsync, recordSuspiciousActivityAsync } from "@/lib/attack-monitor";
@@ -13,8 +14,9 @@ import { methodNotAllowed } from "@/lib/route-methods";
 export const dynamic = "force-dynamic";
 
 const slotsQuerySchema = z.object({
+  serviceId: z.string().trim().min(1).max(64).optional(),
   specialistId: z.string().trim().min(1).max(64).regex(/^[a-zA-Z0-9_-]+$/, "Invalid specialist id"),
-  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Invalid date format"),
+  date: z.string().refine(isCalendarDate, "Invalid date format"),
 });
 
 export async function GET(request: Request) {
@@ -54,6 +56,7 @@ export async function GET(request: Request) {
 
   const { searchParams } = new URL(request.url);
   const parsed = slotsQuerySchema.safeParse({
+    serviceId: searchParams.get("serviceId") ?? undefined,
     specialistId: searchParams.get("specialistId"),
     date: searchParams.get("date"),
   });
@@ -85,11 +88,7 @@ export async function GET(request: Request) {
     });
   }
 
-  const maxAllowedDate = new Date();
-  maxAllowedDate.setUTCDate(maxAllowedDate.getUTCDate() + 180);
-  const maxAllowedDateString = maxAllowedDate.toISOString().slice(0, 10);
-
-  if (compareDateStrings(parsed.data.date, maxAllowedDateString) > 0) {
+  if (!isBookingDate(parsed.data.date)) {
     return jsonError("Date is too far in the future", {
       requestId,
       status: 400,
@@ -154,7 +153,7 @@ export async function GET(request: Request) {
       { failureThreshold: 4, cooldownMs: 30_000, halfOpenMaxConcurrent: 1 },
       () =>
         runWithConcurrencyLimit("api-slots", 20, () =>
-          runWithTimeout(4_500, () => getAvailableSlotsWithMeta(parsed.data.specialistId, parsed.data.date))
+          runWithTimeout(4_500, () => getAvailableSlotsWithMeta(parsed.data.specialistId, parsed.data.date, parsed.data.serviceId))
         )
     );
     const durationMs = getDurationMs(startedAt);

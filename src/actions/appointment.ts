@@ -297,7 +297,7 @@ export async function updateAppointmentStatusAction(_prev: ActionResult, formDat
   }
 }
 
-export async function getAvailableSlotsAction(specialistId: string, date: string): Promise<TimeSlot[]> {
+export async function getAvailableSlotsAction(specialistId: string, date: string, serviceId: string): Promise<TimeSlot[]> {
   const allowed = await enforceRateLimit({
     scope: "slots-action",
     limit: 24,
@@ -309,7 +309,8 @@ export async function getAvailableSlotsAction(specialistId: string, date: string
     return [];
   }
 
-  return getAvailableSlots(specialistId, date);
+  if (!serviceId || serviceId.length > 64) return [];
+  return getAvailableSlots(specialistId, date, serviceId);
 }
 
 export async function cancelAppointmentByPhoneAction(

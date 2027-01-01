@@ -1,7 +1,7 @@
 import { prisma } from "@/lib/prisma";
-import { hasConflictingActiveAppointment } from "@/lib/appointment-conflicts";
+import { lockSchedule } from "@/lib/appointment-conflicts";
 import { canTransitionAppointmentStatus } from "@/lib/appointment-state";
-import { checkSlotAvailabilityWithDb } from "@/lib/slots";
+import { getAvailableSlotsFromDb } from "@/lib/slots";
 import { compareDateStrings, dateOnlyToDbDate, dateToIsoDate, getUtcRangeForTurkeyDate } from "@/lib/date";
 import { BackendError } from "@/lib/backend-errors";
 import type { PublicAppointmentLookupItem } from "@/types";
@@ -65,11 +65,10 @@ export interface CreateAppointmentRecordInput {
 
 export async function createAppointmentRecord(input: CreateAppointmentRecordInput) {
   return prisma.$transaction(async (tx) => {
-    const lockKey = `appointment:${input.specialistId}:${input.date}:${input.startTime}:${input.endTime}`;
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`;
-
-    const available = await checkSlotAvailabilityWithDb(tx, input.specialistId, input.date, input.startTime, input.endTime);
-    if (!available) {
+    await lockSchedule(tx, input.specialistId);
+    const slots = await getAvailableSlotsFromDb(tx, input.specialistId, input.date, input.serviceId);
+    const slot = slots.find((item) => item.available && item.startTime === input.startTime);
+    if (!input.serviceId || !slot || slot.endTime !== input.endTime) {
       throw new BackendError("SLOT_UNAVAILABLE", "Requested slot is no longer available", {
         specialistId: input.specialistId,
         date: input.date,
@@ -84,7 +83,7 @@ export async function createAppointmentRecord(input: CreateAppointmentRecordInpu
         specialistId: input.specialistId,
         date: dateOnlyToDbDate(input.date),
         startTime: input.startTime,
-        endTime: input.endTime,
+        endTime: slot.endTime,
         patientName: input.patientName,
         patientPhone: input.patientPhone,
         patientEmail: input.patientEmail,
@@ -103,59 +102,38 @@ export interface UpdateAppointmentStatusRecordInput {
 }
 
 export async function updateAppointmentStatusRecord(input: UpdateAppointmentStatusRecordInput) {
-  const appointment = await prisma.appointment.findUnique({
-    where: { id: input.id },
-    include: { service: true, specialist: true },
-  });
+  return prisma.$transaction(async (tx) => {
+    const appointment = await tx.appointment.findUnique({ where: { id: input.id } });
+    if (!appointment) throw new BackendError("APPOINTMENT_NOT_FOUND");
+    if (!canTransitionAppointmentStatus(appointment.status, input.status)) {
+      throw new BackendError("APPOINTMENT_STATUS_CONFLICT");
+    }
 
-  if (!appointment) {
-    throw new BackendError("APPOINTMENT_NOT_FOUND", "Appointment not found", { appointmentId: input.id });
-  }
-
-  if (!canTransitionAppointmentStatus(appointment.status, input.status)) {
-    throw new BackendError("APPOINTMENT_STATUS_CONFLICT", "Unsupported appointment status transition", {
-      appointmentId: input.id,
-      previousStatus: appointment.status,
-      nextStatus: input.status,
-    });
-  }
-
-  const updatedAppointment = await prisma.$transaction(async (tx) => {
-    if (input.status === "PENDING" || input.status === "CONFIRMED") {
-      const date = dateToIsoDate(appointment.date);
-      const lockKey = `appointment:${appointment.specialistId}:${date}:${appointment.startTime}:${appointment.endTime}`;
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`;
-
-      const hasConflict = await hasConflictingActiveAppointment(tx, {
-        specialistId: appointment.specialistId,
-        date,
-        startTime: appointment.startTime,
-        endTime: appointment.endTime,
-        excludeAppointmentId: appointment.id,
-      });
-
-      if (hasConflict) {
-        throw new BackendError("APPOINTMENT_STATUS_CONFLICT", "Another active appointment already occupies this slot", {
-          appointmentId: input.id,
-          specialistId: appointment.specialistId,
-          date,
-          startTime: appointment.startTime,
-          endTime: appointment.endTime,
-        });
+    await lockSchedule(tx, appointment.specialistId);
+    const changed = appointment.status !== input.status;
+    if (changed && (input.status === "PENDING" || input.status === "CONFIRMED")) {
+      const slots = await getAvailableSlotsFromDb(
+        tx, appointment.specialistId, dateToIsoDate(appointment.date), appointment.serviceId, appointment.id
+      );
+      if (!slots.some(slot => slot.available && slot.startTime === appointment.startTime &&
+        slot.endTime === appointment.endTime)) {
+        throw new BackendError("APPOINTMENT_STATUS_CONFLICT");
       }
     }
 
-    return tx.appointment.update({
-      where: { id: input.id },
+    // Reject stale decisions, including edits made while waiting for the schedule lock.
+    const result = await tx.appointment.updateMany({
+      where: { id: input.id, status: appointment.status, updatedAt: appointment.updatedAt },
       data: {
         status: input.status,
-        adminNote: input.adminNote ?? appointment.adminNote,
+        adminNote: input.adminNote,
+        ...(changed ? { smsSent: false } : {}),
       },
-      include: { service: true, specialist: true },
     });
+    if (!result.count) throw new BackendError("APPOINTMENT_STATUS_CONFLICT");
+    const updatedAppointment = await tx.appointment.findUniqueOrThrow({ where: { id: input.id } });
+    return { previousAppointment: appointment, updatedAppointment };
   });
-
-  return { previousAppointment: appointment, updatedAppointment };
 }
 
 export interface CancelAppointmentByPhoneRecordInput {
@@ -208,9 +186,18 @@ export async function cancelAppointmentByPhoneRecord(input: CancelAppointmentByP
     return null;
   }
 
-  return prisma.appointment.update({
-    where: { id: appointment.id },
-    data: { status: "CANCELLED" },
+  return prisma.$transaction(async (tx) => {
+    await lockSchedule(tx, appointment.specialistId);
+    const result = await tx.appointment.updateMany({
+      where: {
+        id: appointment.id, updatedAt: appointment.updatedAt,
+        status: { in: ["PENDING", "CONFIRMED"] },
+      },
+      data: { status: "CANCELLED" },
+    });
+    if (!result.count) throw new BackendError("APPOINTMENT_CANCEL_CONFLICT");
+    const cancelled = await tx.appointment.findUniqueOrThrow({ where: { id: appointment.id } });
+    return cancelled;
   });
 }
 

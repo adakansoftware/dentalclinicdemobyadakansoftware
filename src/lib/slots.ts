@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { withDistributedSecurityState } from "@/lib/distributed-security-store";
 import {
   compareDateStrings,
+  isBookingDate,
   getCurrentMinutesInTurkey,
   getDayOfWeekFromDate,
   getTodayDateInTurkey,
@@ -41,8 +42,11 @@ function minutesToTime(minutes: number): string {
 export async function getAvailableSlotsFromDb(
   db: SlotDb,
   specialistId: string,
-  dateStr: string
+  dateStr: string,
+  serviceId?: string,
+  excludeId?: string
 ): Promise<TimeSlot[]> {
+  if (!isBookingDate(dateStr)) return [];
   const dayOfWeek = getDayOfWeekFromDate(dateStr);
 
   const workingHour = await db.workingHour.findUnique({
@@ -52,6 +56,12 @@ export async function getAvailableSlotsFromDb(
   if (!workingHour || !workingHour.isOpen) {
     return [];
   }
+
+  const assignment = serviceId ? await db.specialistService.findFirst({
+    where: { specialistId, serviceId, specialist: { isActive: true }, service: { isActive: true } },
+    select: { service: { select: { durationMinutes: true } } },
+  }) : null;
+  if (serviceId && !assignment) return [];
 
   const { startUtc, endUtc } = getUtcRangeForTurkeyDate(dateStr);
 
@@ -72,7 +82,8 @@ export async function getAvailableSlotsFromDb(
           gte: startUtc,
           lte: endUtc,
         },
-        status: { notIn: ["CANCELLED"] },
+        status: { in: ["PENDING", "CONFIRMED"] },
+        ...(excludeId ? { id: { not: excludeId } } : {}),
       },
     }),
   ]);
@@ -81,7 +92,8 @@ export async function getAvailableSlotsFromDb(
   const endMin = timeToMinutes(workingHour.endTime);
   const slotMin = workingHour.slotMinutes;
 
-  if (slotMin <= 0 || endMin <= startMin) {
+  const duration = assignment?.service.durationMinutes ?? slotMin;
+  if (duration <= 0 || slotMin <= 0 || endMin <= startMin) {
     return [];
   }
 
@@ -92,8 +104,8 @@ export async function getAvailableSlotsFromDb(
 
   const slots: TimeSlot[] = [];
 
-  for (let start = startMin; start + slotMin <= endMin; start += slotMin) {
-    const end = start + slotMin;
+  for (let start = startMin; start + duration <= endMin; start += slotMin) {
+    const end = start + duration;
     const startTime = minutesToTime(start);
     const endTime = minutesToTime(end);
 
@@ -122,16 +134,21 @@ export async function getAvailableSlotsFromDb(
 
 export async function getAvailableSlots(
   specialistId: string,
-  dateStr: string
+  dateStr: string,
+  serviceId?: string
 ): Promise<TimeSlot[]> {
-  const result = await getAvailableSlotsWithMeta(specialistId, dateStr);
+  const result = await getAvailableSlotsWithMeta(specialistId, dateStr, serviceId);
   return result.slots;
 }
 
 export async function getAvailableSlotsWithMeta(
   specialistId: string,
-  dateStr: string
+  dateStr: string,
+  serviceId?: string
 ): Promise<SlotsResult> {
+  if (serviceId) {
+    return { slots: await getAvailableSlotsFromDb(prisma, specialistId, dateStr, serviceId), cacheHit: false };
+  }
   const key = `${specialistId}:${dateStr}`;
   const distributedKey = `slots:${key}`;
   const now = Date.now();
@@ -173,7 +190,7 @@ export async function getAvailableSlotsWithMeta(
         return { slots: sharedSlots, cacheHit: true };
       }
 
-      const slots = await getAvailableSlotsFromDb(prisma, specialistId, dateStr);
+      const slots = await getAvailableSlotsFromDb(tx, specialistId, dateStr);
       const expiresAt = new Date(currentNow + SLOTS_CACHE_TTL_MS);
       await tx.securityState.upsert({
         where: { key: distributedKey },

@@ -92,20 +92,29 @@ export default function AppointmentClient({
     : specialists;
 
   useEffect(() => {
-    if (!selectedSpecialist || !selectedDate) {
+    if (!selectedService || !selectedSpecialist || !selectedDate) {
       setSlots([]);
+      setSlotsLoading(false);
       return;
     }
 
+    let active = true;
+    setSelectedSlot(null);
     setSlotsLoading(true);
-    void getAvailableSlotsAction(selectedSpecialist.id, selectedDate).then(
+    void getAvailableSlotsAction(selectedSpecialist.id, selectedDate, selectedService.id).then(
       (availableSlots) => {
+        if (!active) return;
         setSlots(availableSlots);
-        setSelectedSlot(null);
+        setSlotsLoading(false);
+      },
+      () => {
+        if (!active) return;
+        setSlots([]);
         setSlotsLoading(false);
       },
     );
-  }, [selectedDate, selectedSpecialist]);
+    return () => { active = false; };
+  }, [selectedDate, selectedSpecialist, selectedService]);
 
   const today = new Date().toISOString().split("T")[0] ?? "";
   const stepLabels = STEP_LABELS[lang];
